@@ -44,7 +44,7 @@
   их ещё и сервлет-фильтром).
 
 ## API-спецификация (OpenAPI)
-> Предложено architect (ADR-0013, F-002/T04), согласуется tech-lead на ревью плана.
+> Предложено architect (ADR-0013, F-002/T04), согласовано tech-lead на ревью плана 2026-11-08.
 
 - **Любой новый или изменённый эндпоинт отражается в `docs/api/openapi.yaml` в той же задаче** (и в той же ветке). Файл
   генерируется из кода командой `./gradlew updateOpenApiSpec` (Windows: `gradlew.bat updateOpenApiSpec`, нужен Docker) и руками
@@ -64,7 +64,13 @@
 - Защищённые операции **не** размечаются вручную: требование `bearerAuth` и ответ `401` добавляет `OpenApiCustomizer` по списку
   публичных путей `SecurityConfiguration` (с F-002/T06). Новый публичный путь — только через этот список.
 - В файле нет секретов и реальных данных: примеры — `user@example.com`, токены — заведомо фиктивные строки.
-- Actuator в спецификацию не входит. `/v3/api-docs` и Swagger UI выключены по умолчанию, включаются только профилем `local`.
+- Ответы описываются только на самих операциях: `springdoc.override-with-generic-response: false` (иначе springdoc добавляет
+  ко всем операциям ответы `@ExceptionHandler` из `@ControllerAdvice`, в т.ч. `ProblemDetailsExceptionHandler` Boot, и схему
+  `org.springframework.http.ProblemDetail`, конфликтующую по имени со схемой `ProblemDetail` из `shared.api`).
+- Actuator в спецификацию не входит. `/v3/api-docs` и Swagger UI выключены по умолчанию, включаются только профилем `local`
+  (и свойством в `OpenApiSpecificationTest`).
+- Повторная регенерация без изменений кода не меняет файл; изменение файла без изменения API (обновление springdoc) —
+  в задаче, которая обновляет зависимость.
 
 ## База данных
 - PostgreSQL 18, миграции Flyway в `src/main/resources/db/migration` (`V<NNN>__<snake_case>.sql`, трёхзначный номер),

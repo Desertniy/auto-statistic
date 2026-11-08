@@ -2,7 +2,7 @@
 
 | Поле     | Значение                                   |
 |----------|--------------------------------------------|
-| Статус   | DESIGN                                     |
+| Статус   | READY                                      |
 | Автор    | product-manager                            |
 | Создана  | 2026-10-24                                 |
 | Приоритет| Must                                       |
@@ -74,10 +74,10 @@
 | T01 | [Постоянное хранение данных и тестовое окружение](./T01-data-storage.md) | DONE | F-001 |
 | T02 | [Версии политики конфиденциальности и согласия](./T02-privacy-policy-versions.md) | DONE | F-002/T01 |
 | T03 | [Отправка писем: конфигурация и dev-заглушка](./T03-email-sending.md) | DONE | F-002/T02 |
-| T04 | [Регистрация с согласием и проверкой пароля](./T04-registration.md) | PLAN_REVIEW | F-002/T01, F-002/T02, F-002/T03 |
-| T05 | [Подтверждение email и повторная отправка письма](./T05-email-confirmation.md) | PLAN_REVIEW | F-002/T04 |
-| T06 | [Вход, выход и защита API](./T06-login-logout.md) | PLAN_REVIEW | F-002/T05 |
-| T07 | [Журнал аудита событий безопасности](./T07-security-audit-log.md) | PLAN_REVIEW | F-002/T06 |
+| T04 | [Регистрация с согласием и проверкой пароля](./T04-registration.md) | READY | F-002/T01, F-002/T02, F-002/T03 |
+| T05 | [Подтверждение email и повторная отправка письма](./T05-email-confirmation.md) | READY | F-002/T04 |
+| T06 | [Вход, выход и защита API](./T06-login-logout.md) | READY | F-002/T05 |
+| T07 | [Журнал аудита событий безопасности](./T07-security-audit-log.md) | READY | F-002/T06 |
 
 Порядок реализации: T01 → T02 → T03 → T04 → T05 → T06 → T07.
 Архитектура — [architecture.md](./architecture.md), ADR-0007…ADR-0013.
@@ -101,3 +101,4 @@
 | 2026-11-08 | qa-engineer | IN_PROGRESS → IN_PROGRESS | T02 DONE (тестирование: AC-1…AC-5 подтверждены, 101/101); выполнено 2/7 задач |
 | 2026-11-08 | qa-engineer | IN_PROGRESS → IN_PROGRESS | T03 DONE (тестирование: AC-1…AC-6 подтверждены, 192 PASSED + 1 SKIPPED; замечание З-1 к T04 — пустой `APP_MAIL_MODE`); выполнено 3/7 задач |
 | 2026-11-08 | architect | IN_PROGRESS → DESIGN | Новое требование пользователя: файл спецификации OpenAPI для frontend, сверяемый с кодом при сборке (ADR-0013, architecture.md «Спецификация OpenAPI»; правило в conventions.md «API-спецификация» — на согласование tech-lead). T04–T07 READY → PLAN_REVIEW: T04 — springdoc, `docs/api/openapi.yaml`, проверка в `build`, описание `legal-documents` и `register`, AC-8, AC-9 (замечание QA T03 З-1), оценка M → L; T05, T06 — свои эндпоинты в файле (T06 — `bearerAuth`, `401`), AC-8; T07 — эндпоинтов нет, AC-7. architecture.md синхронизирован с кодом T02 (minor 4 ревью кода). Декомпозиция и порядок не менялись. Ветка F-002/T04 создана architect от main 1.0.7 по решению оркестратора. Фича DESIGN до повторного READY T04–T07 (T01–T03 DONE) |
+| 2026-11-08 | tech-lead | DESIGN → READY | Повторное ревью плана (ADR-0013, З-1): T04–T07 READY; conventions «API-спецификация (OpenAPI)» и пункт чек-листа согласованы, добавлено правило `springdoc.override-with-generic-response: false`; обязательное дополнение к T04 — отключить generic responses springdoc |

@@ -2,7 +2,7 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | PLAN_REVIEW                      |
+| Статус      | READY                            |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | feature                          |
 | Зависит от  | F-002/T01, F-002/T02, F-002/T03  |
@@ -293,6 +293,43 @@ FR-PD-2, FR-PD-4.
 
 <!-- ============ tech-lead ============ -->
 ## Ревью плана
+### Круг 3 (доработка под ADR-0013 и замечание QA T03 З-1, 2026-11-08)
+- Вердикт: **READY**
+- ADR-0013 принят: code-first оправдан (frontend потребляет реализованное, один источник правды о DTO), сверка текста
+  с нормализацией EOL + `writer-with-order-by-keys` + константные `info.version`/`servers` дают детерминированный файл;
+  `.gitattributes` (`* text=auto eol=lf`) проверен. Альтернативы (design-first, gradle-plugin, REST Docs) отклонены обоснованно.
+- architecture.md: раздел «Спецификация OpenAPI» согласован с ADR и conventions; синхронизация с кодом T02 сверена с
+  `V002__legal_document_version.sql` (имена ограничений, функция и два триггера, `ON CONFLICT DO NOTHING` без цели) и
+  `legal.domain`/`LegalDocumentQueries` — совпадает.
+- AC-8 проверяем (наличие операций, падение сборки с командой, недоступность вне `local`), AC-9 проверяем; З-1 разобран верно:
+  `@ConditionalOnProperty` сравнивает сырую строку, а привязка `Binder` → `MailMode` (lenient-конвертер Boot, пустое значение →
+  unbound) совпадает с `AppMailProperties` — одна семантика для выбора бина и для свойства.
+- Оценка L выходит за S/M, но отклонение принято: решение оркестратора, ветка уже создана, инфраструктура OpenAPI + З-1 —
+  первым отдельным коммитом (ревью кода смотрит его изолированно).
+- conventions.md «API-спецификация (OpenAPI)» и пункт чек-листа — согласованы (tech-lead), дополнены правилом про generic responses.
+- Обязательно учесть при реализации:
+  - [обязательно] Boot регистрирует `ProblemDetailsExceptionHandler` (`spring.mvc.problemdetails.enabled: true`) —
+    `@ControllerAdvice`, а springdoc по умолчанию (`springdoc.override-with-generic-response: true`) добавляет ответы
+    `@ExceptionHandler`-методов advice ко **всем** операциям. Это нарушит «описаны ровно статусы по замыслу, 500 нет» и может
+    затащить схему `org.springframework.http.ProblemDetail`, имя которой совпадает с `@Schema(name = "ProblemDetail")`
+    `ProblemDetailSchema` (коллизия имён схем — одна молча перезапишет другую). → В блок `springdoc` `application.yaml` добавить
+    `override-with-generic-response: false`; в сгенерированном файле убедиться, что схема `ProblemDetail` — наша (поля
+    `type/title/status/detail/instance/code`, обязательные `type/title/status`) и нет непрошеных `default`/`500`.
+  - [minor] `updateOpenApiSpec`: кроме `outputs.upToDateWhen { false }` — `outputs.cacheIf { false }` (при включённом у кого-то
+    build cache задача `Test` может прийти `FROM-CACHE` и не записать файл). Файл **не** объявлять `outputs` этой задачи
+    (иначе Gradle увидит неявную зависимость `test` от `updateOpenApiSpec`); `inputs.files(openApiSpec)` — только на `tasks.test`,
+    в `withType<Test>().configureEach` — лишь общее (движок, профиль, `openapi.spec.path`, логирование).
+  - [minor] Фильтр Gradle с Kotest: проверить в отчёте `updateOpenApiSpec`, что выполнена ровно одна спецификация, и что
+    `includeTestsMatching` не совпал «ни с чем» молча (Gradle должен падать `No tests found for given includes`);
+    при переходе на `kotest.filter.specs` — записать в «Реализации».
+  - [minor] Jackson 2 (`swagger-core`) интроспектирует DTO без модуля Kotlin для Jackson 2: имена/обязательность полей в файле
+    сверить с фактической сериализацией Jackson 3 (`LegalDocumentApiTest`/`RegistrationApiTest`) — особенно `Boolean`-поля
+    и nullable ответа; расхождение править аннотациями.
+  - [minor] Webjar Swagger UI остаётся доступен статикой Boot по `/webjars/swagger-ui/**` даже при `swagger-ui.enabled: false`
+    (до T06 — без входа). Не уязвимость (статика без данных API), но в «Реализации» зафиксировать; после T06 путь закрыт `401`.
+  - [minor] `OpenApiDisabledByDefaultTest`: дополнительно проверять, что ответ — не YAML/JSON документа (например, нет `openapi:`
+    в теле), а не только статус — иначе тест не отличит «выключено» от «другого 404».
+
 ### Круг 2 (повторное ревью)
 - Вердикт: **READY**
 - Все замечания круга 1 закрыты:
@@ -375,3 +412,4 @@ FR-PD-2, FR-PD-4.
 | 2026-11-08 | architect | NEEDS_REWORK → PLAN_REVIEW | Доработка плана по ревью: занятый email — `INSERT … ON CONFLICT (email) DO NOTHING` + `findByEmail` в той же транзакции (единый путь для занятого email и гонки, транзакция не ломается, `existingUserId` известен всегда, READ COMMITTED); тесты транзакции после конфликта и двух параллельных регистраций; `PasswordPolicy.validate(…, email: EmailAddress?, …)`; синтаксически неверный id версии ⇒ `NOT_CURRENT_VERSION`; ADR-0007 п. 3 и ADR-0010 п. 3 уточнены, architecture.md синхронизирован (`mutableClock()`); задача не разбивается (обоснование в плане) |
 | 2026-11-08 | tech-lead | PLAN_REVIEW → READY | Повторное ревью плана: READY, замечания круга 1 закрыты (ON CONFLICT + чтение в той же транзакции при READ COMMITTED, тест гонки, `email?` в PasswordPolicy, коды версий); 2 minor (интеграционные тесты consent/token репозиториев, сбор исключений потоков); conventions.md «База данных» синхронизирован с ADR-0007 п. 3 |
 | 2026-11-08 | architect | READY → PLAN_REVIEW | Ветка F-002/T04 создана architect от актуального main (1.0.7) по решению оркестратора — отступление от раздела 7 WORKFLOW (обычно ветку создаёт разработчик), чтобы не коммитить план в main; разработчик продолжает в этой ветке. Доработка плана по новому требованию пользователя: спецификация OpenAPI для frontend (ADR-0013) — springdoc 3.2.0, `docs/api/openapi.yaml`, `OpenApiSpecificationTest` в `build`, `updateOpenApiSpec`, описание `legal-documents` (T02) и `register`, actuator не входит, документация выключена вне профиля `local`; добавлены AC-8 (продуктовое — прямое требование пользователя) и AC-9 (замечание QA T03 З-1: выбор `EmailSender` по привязке `app.mail.mode` через `MailModeCondition`, включить отключённый тест); `RegistrationAcceptedResponse` → общий `MessageResponse`; оценка M → L |
+| 2026-11-08 | tech-lead | PLAN_REVIEW → READY | Ревью плана круг 3 (ADR-0013, З-1): READY. ADR-0013, architecture.md (в т.ч. синхронизация с кодом T02 — сверена с V002 и legal.domain), AC-8/AC-9, `MailModeCondition` через `Binder`, оценка L (принята как обоснованное отклонение) — согласованы; conventions «API-спецификация» и пункт чек-листа согласованы и дополнены правилом `override-with-generic-response: false`. Обязательно при реализации: отключить generic responses springdoc (иначе ответы `ProblemDetailsExceptionHandler` на всех операциях и коллизия схемы `ProblemDetail`); 5 minor (cacheIf/outputs/inputs у Gradle-задач, проверка фильтра Kotest, Jackson 2 vs 3 в схемах, webjar, тело в OpenApiDisabledByDefaultTest) |
