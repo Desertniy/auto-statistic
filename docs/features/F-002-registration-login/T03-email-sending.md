@@ -2,7 +2,7 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | IN_REVIEW                        |
+| Статус      | IN_TESTING                       |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | tech                             |
 | Зависит от  | F-002/T02                        |
@@ -278,6 +278,29 @@
     `{…}` в пути будут восприняты как переменные (`buildAndExpand` упадёт или подставит значение). Пути — константы кода,
     риск низкий. → Отметить в KDoc «путь — литерал без `{}`» или передавать путь тоже URI-переменной/сегментами.
 
+### Круг 1 (повторное ревью)
+- Вердикт: **IN_TESTING** (0 blocker, 0 major, 2 minor)
+- Проверено: изменения круга `git diff 6821882 bed0ea2` и итоговый `git diff main...F-002/T03` (всё по задаче закоммичено,
+  `version.properties`/`CHANGELOG.md` не тронуты); `gradlew.bat clean build` — зелёный, 169/169, ktlint и detekt чисты.
+  Изолированно `gradlew.bat test --rerun --tests "com.autostatistic.legal.LegalDocumentConcurrentStartupTest"` — **10/10 зелёных**;
+  после серии зависших дочерних JVM (`SeparateJvmAppMain`) нет.
+- [major] круга 0 (флакающий `LegalDocumentConcurrentStartupTest`) — **закрыт**: экземпляры в отдельных JVM-процессах делят
+  только БД, гонки за статическое состояние Logback исключены по построению. Сценарий **не ослаблен**: полный контекст
+  с Flyway и публикацией версий на одной пустой БД, синхронный старт Spring по сигналу через stdin после загрузки обеих JVM,
+  проверяются код выхода 0 + маркер `STARTED` у обоих и ровно по одной записи каждой версии. Утечки при падении/таймауте нет:
+  `awaitReady`/`awaitExit` ограничены по времени, `close()` в `finally` делает `destroyForcibly()`, вывод вычитывается
+  непрерывно (нет блокировки на заполненном пайпе). Windows: classpath через `@argfile` (лимит 32K), экранирование `\` и `"`
+  в кавычках соответствует формату argfile, `bin/java` без `.exe` разрешается `CreateProcess`.
+- 3 minor круга 0 — **исправлены** (`src/main/resources` вместо фильтра по `/main/`, `shouldBeInstanceOf<String>()`,
+  KDoc `WebLinks` о `path` без `{}`).
+- Замечания:
+  - [minor] `src/test/kotlin/com/autostatistic/support/SeparateJvmAppMain.kt:19` — `readlnOrNull()` при EOF (тестовая JVM
+    умерла/убита до `go()`) возвращает `null`, и дочерний процесс всё равно стартует приложение на БД контейнера.
+    Процесс в итоге завершится, но делает лишнюю работу без родителя. → `readlnOrNull() ?: exitProcess(2)`.
+  - [minor] `src/test/kotlin/com/autostatistic/legal/LegalDocumentConcurrentStartupTest.kt:27` — `List(2) { launch(...) }`
+    вне `try`: если второй `launch` бросит (например, `IOException` при старте процесса), первый процесс не будет закрыт.
+    → Собирать экземпляры в изменяемый список внутри `try` (или закрывать уже запущенные при исключении в `launch`).
+
 <!-- ============ qa-engineer ============ -->
 ## Тестирование
 | Кейс | Проверяет AC | Тип (auto/manual) | Результат |
@@ -296,3 +319,4 @@
 | 2026-11-08 | kotlin-backend-developer | IN_PROGRESS → IN_REVIEW | EmailAddress, порт EmailSender, StubEmailSender/SmtpEmailSender, AppMailProperties, WebProperties/WebLinks в shared, проверка конфигурации при старте; 4 minor ревью плана учтены; закрыты 2 low-замечания T02 (WARN при проигранной вставке, SQLState 08*/28* в анализаторе); стабилизирован LegalDocumentConcurrentStartupTest; `gradlew.bat clean build` зелёный (169/169) |
 | 2026-11-08 | tech-lead | IN_REVIEW → CHANGES_REQUESTED | Ревью кода: `clean build` зелёный (169/169), AC-1…AC-6 и отклонения от плана приняты, исправления T02 приняты, сценарий гонки в `LegalDocumentConcurrentStartupTest` не ослаблен; 1 major — тест всё ещё флакает (изолированно 1/4 красный: гонка `LogbackMetrics` → `LoggerContext.addListener`), 3 minor |
 | 2026-11-08 | kotlin-backend-developer | CHANGES_REQUESTED → IN_REVIEW | Круг 1: [major] `LegalDocumentConcurrentStartupTest` — оба экземпляра в отдельных JVM-процессах (`SeparateJvmApp`, одновременный старт по сигналу через stdin), `runConcurrently` удалён; 10/10 изолированных прогонов зелёные; 3 minor исправлены (чтение `src/main/resources`, `shouldBeInstanceOf<String>()`, KDoc `WebLinks`); `gradlew.bat clean build` зелёный (169/169) |
+| 2026-11-08 | tech-lead | IN_REVIEW → IN_TESTING | Повторное ревью кода (круг 1): `clean build` зелёный (169/169), изолированно 10/10 зелёных `LegalDocumentConcurrentStartupTest`, утечек дочерних JVM нет; major закрыт (отдельные JVM-процессы, сценарий не ослаблен), 3 minor исправлены; 2 новых minor (EOF stdin в `SeparateJvmAppMain`, закрытие первого процесса при сбое второго `launch`) |
