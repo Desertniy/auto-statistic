@@ -1,6 +1,22 @@
 spring:
   application.name: auto-statistic
   mvc.problemdetails.enabled: true
+  # Параметры подключения — только из окружения, умолчаний нет (ADR-0007, NFR-SEC-4).
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      connection-timeout: 5000 # мс (HikariConfig.connectionTimeout — long, единицы не принимает)
+      data-source-properties:
+        # TCP-connect, с.
+        connectTimeout: 5
+        # Полное установление соединения (TCP + SSL + аутентификация), с. Без него старт висит на сервере, который принимает
+        # TCP, но не отвечает по протоколу: у pgjdbc умолчание loginTimeout=0 перекрывает DriverManager.setLoginTimeout,
+        # который выставляет Hikari. socketTimeout не задаём: он ограничил бы и длинные запросы (миграции, отчёты).
+        loginTimeout: 5
 management:
   endpoints.web.exposure.include: health
-  endpoint.health.show-details: never
+  endpoint.health:
+    show-components: always
+    show-details: never
