@@ -2,7 +2,7 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | IN_REVIEW                        |
+| Статус      | IN_TESTING                       |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | tech                             |
 | Зависит от  | F-001 (все задачи)               |
@@ -238,6 +238,38 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
     маскирующих паттернов в T04+ не получить расхождение между тестом и эксплуатацией.
 - Minor-замечания не блокируют; их можно учесть попутно в T02/T04 (первые потребители `LogCapture`).
 
+### Ревью кода — круг правок 1
+- Вердикт: **IN_TESTING** (0 blocker, 0 major, 3 minor)
+- Проверено: `git log/diff d0a1da8..099dd1d` (QA `ecb550f` + разработчик `099dd1d`) и итоговый `git diff main...F-002/T01`;
+  рабочее дерево чистое, всё закоммичено; `version.properties` / `CHANGELOG.md` не тронуты. `gradlew.bat clean build`
+  (Docker 27.2.0) — **зелёный: 26/26 тестов**, ktlint + detekt зелёные; тест D-1 «…accepts connections but never responds…» — 6,7 с.
+- **D-1 — исправление принято.** `hikari.data-source-properties.loginTimeout: 5` — правильный рычаг: pgjdbc берёт `loginTimeout`
+  из свойств (умолчание `"0"`) и не доходит до `DriverManager.getLoginTimeout()`, поэтому таймаут, который выставляет Hikari, не
+  действовал; `loginTimeout` ограничивает всё установление соединения (TCP + SSL + аутентификация). Отказ от `socketTimeout`
+  обоснован и согласуется с ADR-0007: глобальный таймаут чтения оборвал бы длинные миграции/отчёты; защита от зависших запросов —
+  `statement_timeout`/`queryTimeout` по месту, решение за architect при появлении таких запросов. Комментарий в YAML и README
+  объясняют причину — регрессия при «уборке» конфигурации маловероятна; тест QA проверяет и время, и тип ошибки (`SQLException`/`FlywayException`).
+- **З-1 — отклонение от плана (код приложения) принято.** `MissingDatabaseSettingsFailureAnalyzer` — диагностика старта, не бин и не
+  бизнес-логика, лежит в `shared/infrastructure`, регистрация через `META-INF/spring.factories` — штатный механизм Boot; значения
+  свойств в отчёт не попадают (покрыто unit-тестом с маркером), срабатывает только при неразрешённых `${DB_*}` (в профилях
+  `local`/`test` молчит), интеграционно проверен QA-тестом без `DB_*`. Объём мал, на AC и архитектуру не влияет.
+- **З-2 — принято.** README: диагностика занятого `5432` (`netstat`/`lsof`), два обхода, оговорка «не коммитить» правку compose;
+  раздел эксплуатации описывает `connectTimeout`/`loginTimeout`/`connection-timeout` и сообщение без `DB_*`.
+- **Тесты QA** (`DatabaseStartupFailureTest`, `ProductionDatasourceConfigurationTest`, `TestDatabaseEnvironmentTest`) и правки
+  minor прошлого круга (`synchronized(appender)`, KDoc `ensureSpringLoggingInitialized`, `components.shouldNotBeEmpty()`) —
+  корректны: собственные контейнеры/порты для глобальных сценариев, общий контейнер не трогается, given/when/then, Kotest-матчеры.
+- Замечания:
+  - [minor] `src/main/kotlin/com/autostatistic/shared/infrastructure/MissingDatabaseSettingsFailureAnalyzer.kt:21,26` — анализатор с
+    `HIGHEST_PRECEDENCE` подменяет отчёт о **любой** ошибке старта, если `DB_*` не заданы: посторонний сбой, случившийся раньше
+    создания `DataSource` (например, ошибка привязки другого свойства), будет показан как «не заданы DB_*» — исходная причина
+    уйдёт в debug. Сейчас приемлемо (без `DB_*` старт всё равно упадёт на `DataSource`). → При случае сузить срабатывание:
+    анализировать, только если в цепочке `failure` есть исключение создания бина `dataSource` / `DataSourceProperties`.
+  - [minor] `MissingDatabaseSettingsFailureAnalyzer.kt:30` — `runCatching` перехватывает любой `Throwable`, включая `Error`.
+    → Ловить конкретно `IllegalArgumentException` (так `PropertySourcesPropertyResolver` сообщает о неразрешимом плейсхолдере).
+  - [minor] `MissingDatabaseSettingsFailureAnalyzer.kt:42` — `missingDatabaseVariables` публичен только ради unit-теста.
+    → Сделать `internal`.
+- Minor не блокируют; можно учесть попутно (T02+), не требует нового круга.
+
 <!-- ============ qa-engineer ============ -->
 ## Тестирование
 Прогон: `gradlew.bat clean build` (Docker Desktop 27.2.0) — 22 теста, 21 зелёный, **1 красный — воспроизводит дефект D-1**;
@@ -305,3 +337,4 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
 | 2026-11-08 | tech-lead | IN_REVIEW → IN_TESTING | Ревью кода: `gradlew.bat clean build` зелёный (15/15); AC-1…AC-6 реализованы; 3 отклонения от плана приняты; 0 blocker, 0 major, 3 minor (`LogCapture` — синхронизация чтения и KDoc, `HealthEndpointTest` — пустые `components`) |
 | 2026-11-08 | qa-engineer | IN_TESTING → CHANGES_REQUESTED | 18 кейсов (14 auto, 4 manual), +7 автотестов QA (`DatabaseStartupFailureTest`, `ProductionDatasourceConfigurationTest`, `TestDatabaseEnvironmentTest`); minor ревью в тестовом коде исправлены; `gradlew.bat clean build`: 21/22, красный тест воспроизводит D-1 [major] — старт зависает на сервере БД, принимающем TCP без ответа (нет `loginTimeout`); 2 minor-замечания (З-1, З-2) |
 | 2026-11-08 | kotlin-backend-developer | CHANGES_REQUESTED → IN_REVIEW | Круг 1: D-1 — драйверный `loginTimeout: 5` (умолчание pgjdbc 0 перекрывало login timeout Hikari), `socketTimeout` не задан (обрывал бы длинные запросы); З-1 — `MissingDatabaseSettingsFailureAnalyzer` с именами незаданных `DB_*`; З-2 — README про занятый порт 5432; `gradlew.bat clean build` зелёный (26/26) |
+| 2026-11-08 | tech-lead | IN_REVIEW → IN_TESTING | Ревью кода, круг 1: `gradlew.bat clean build` зелёный (26/26); D-1 (`loginTimeout: 5`, без `socketTimeout`) принято; отклонение `MissingDatabaseSettingsFailureAnalyzer` + `spring.factories` (З-1) принято; README (З-2) и тесты QA — ок; 0 blocker, 0 major, 3 minor (анализатор: широкий охват при `HIGHEST_PRECEDENCE`, `runCatching`, видимость `missingDatabaseVariables`) |
