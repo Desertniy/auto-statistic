@@ -1,0 +1,19 @@
+# LegalDocumentVersioningTest: text-location новой версии не читается — старт падает с понятным сообщением.
+app:
+  legal:
+    documents:
+      - id: privacy-policy-stub-1
+        type: PRIVACY_POLICY
+        effective-from: 2026-01-01
+        stub: true
+        text-location: classpath:legal/privacy-policy-stub-1.md
+      - id: personal-data-consent-stub-1
+        type: PERSONAL_DATA_CONSENT
+        effective-from: 2026-01-01
+        stub: true
+        text-location: classpath:legal/personal-data-consent-stub-1.md
+      - id: privacy-policy-3
+        type: PRIVACY_POLICY
+        effective-from: 2026-09-01
+        stub: false
+        text-location: classpath:legal-versioning/does-not-exist.md

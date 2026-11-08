@@ -65,6 +65,52 @@ docker compose up -d                                              # PostgreSQL 1
   пароль в логах не выводится. Без `DB_*` старт завершается сообщением со списком незаданных переменных.
 - `GET /actuator/health` показывает статус компонентов (в т.ч. `db`) без деталей; при недоступной БД — `503`, `DOWN`.
 
+### Документы политики и согласия
+
+Политика конфиденциальности и согласие на обработку персональных данных хранятся версиями в БД
+(`legal_document_version`) и публично доступны: `GET /api/v1/legal-documents/current` (текущие версии) и
+`GET /api/v1/legal-documents/{versionId}` (любая опубликованная версия). По умолчанию опубликованы тексты-заглушки
+(`privacy-policy-stub-1`, `personal-data-consent-stub-1`, `stub: true`) из `src/main/resources/legal/`.
+
+При каждом старте версии из конфигурации `app.legal.documents` синхронизируются с БД — **только добавлением**:
+
+- **Опубликованная версия неизменяема** (на неё ссылаются согласия пользователей). Новый текст — это новая версия
+  с новым `id`, а не правка файла существующей. Попытка изменить опубликованную версию (тот же `id`, другой текст,
+  тип, дата или `stub`) не применяется: в лог пишется ERROR
+  `Legal document version '<id>' is already published and immutable; configured change of [...] ignored`, приложение
+  запускается с прежним текстом. Так же (ERROR, без остановки) обрабатываются версия на уже занятую дату того же типа,
+  неверный `id` (`^[a-z0-9][a-z0-9.-]{0,63}$`), пустой текст и повтор одного `id` в списке.
+- Текущая версия типа — с самой поздней датой `effective-from`, не позже сегодняшней московской даты. Версию можно
+  опубликовать заранее, с будущей датой.
+- **Старт завершается ошибкой**, если файл `text-location` не читается (сообщение называет `id` версии и путь) или
+  если у какого-либо типа нет действующей версии.
+- Версии, удалённые из конфигурации, остаются в БД.
+
+Как оператору добавить версию: положить текст (UTF-8) рядом с приложением и запустить его со своим файлом конфигурации
+`--spring.config.additional-location=file:/etc/auto-statistic/legal.yaml`. Списки в Spring Boot заменяются целиком,
+поэтому в файле перечисляются **все** версии — прежние и новая:
+
+```yaml
+app:
+  legal:
+    documents:
+      - id: privacy-policy-stub-1
+        type: PRIVACY_POLICY
+        effective-from: 2026-01-01
+        stub: true
+        text-location: classpath:legal/privacy-policy-stub-1.md
+      - id: personal-data-consent-stub-1
+        type: PERSONAL_DATA_CONSENT
+        effective-from: 2026-01-01
+        stub: true
+        text-location: classpath:legal/personal-data-consent-stub-1.md
+      - id: privacy-policy-2026-12
+        type: PRIVACY_POLICY
+        effective-from: 2026-12-01
+        stub: false
+        text-location: file:/etc/auto-statistic/privacy-policy-2026-12.md
+```
+
 ### Размещение данных (FR-PD-1)
 
 **Эксплуатационная БД, её резервные копии и логи, содержащие персональные данные, размещаются на территории РФ**

@@ -72,7 +72,7 @@
 | ID  | Название | Статус | Зависит от |
 |-----|----------|--------|------------|
 | T01 | [Постоянное хранение данных и тестовое окружение](./T01-data-storage.md) | DONE | F-001 |
-| T02 | [Версии политики конфиденциальности и согласия](./T02-privacy-policy-versions.md) | READY | F-002/T01 |
+| T02 | [Версии политики конфиденциальности и согласия](./T02-privacy-policy-versions.md) | DONE | F-002/T01 |
 | T03 | [Отправка писем: конфигурация и dev-заглушка](./T03-email-sending.md) | READY | F-002/T02 |
 | T04 | [Регистрация с согласием и проверкой пароля](./T04-registration.md) | READY | F-002/T01, F-002/T02, F-002/T03 |
 | T05 | [Подтверждение email и повторная отправка письма](./T05-email-confirmation.md) | READY | F-002/T04 |
@@ -95,3 +95,4 @@
 | 2026-11-08 | architect | DESIGN → DESIGN | T04 NEEDS_REWORK → PLAN_REVIEW: занятый email через `INSERT … ON CONFLICT (email) DO NOTHING` + чтение в той же транзакции (гонка без aborted-транзакции, `existingUserId` всегда известен — таблица аудита T07 не меняется); уточнены ADR-0007 п. 3 и ADR-0010 п. 3, architecture.md (`PasswordPolicy` с `email?`, коды версий, поток регистрации, `mutableClock()`). Декомпозиция не менялась |
 | 2026-11-08 | tech-lead | DESIGN → READY | Повторное ревью плана T04: READY (2 minor на реализацию); все задачи T01–T07 READY; conventions.md «База данных» синхронизирован с ADR-0007 п. 3 (`ON CONFLICT` — основной путь, `DuplicateKeyException` — запасной) |
 | 2026-11-08 | kotlin-backend-developer | READY → IN_PROGRESS | Начата разработка: T01 (ветка F-002/T01) реализована и передана на ревью кода |
+| 2026-11-08 | qa-engineer | IN_PROGRESS → IN_PROGRESS | T02 DONE (тестирование: AC-1…AC-5 подтверждены, 101/101); выполнено 2/7 задач |

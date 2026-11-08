@@ -1,16 +1,26 @@
 package com.autostatistic.shared.infrastructure
 
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import org.springframework.beans.factory.BeanCreationException
 import org.springframework.mock.env.MockEnvironment
+import java.sql.SQLException
 
 class MissingDatabaseSettingsFailureAnalyzerTest :
     FunSpec({
-        val failure = IllegalArgumentException("'url' must start with \"jdbc\"")
+        // Как в реальном старте: бин dataSource не создаётся из-за неразрешённого URL.
+        val failure =
+            BeanCreationException(
+                "dataSource",
+                "Failed to instantiate",
+                IllegalArgumentException("'url' must start with \"jdbc\""),
+            )
 
         fun environment(vararg properties: Pair<String, String>): MockEnvironment =
             properties.fold(MockEnvironment()) { env, (name, value) -> env.withProperty(name, value) }
@@ -85,5 +95,38 @@ class MissingDatabaseSettingsFailureAnalyzerTest :
 
             // when / then
             MissingDatabaseSettingsFailureAnalyzer(env).analyze(failure).shouldBeNull()
+        }
+
+        context("scope: only DataSource failures are analysed") {
+            val unresolved =
+                environment(
+                    "spring.datasource.url" to "\${DB_URL}",
+                    "spring.datasource.username" to "\${DB_USERNAME}",
+                    "spring.datasource.password" to "\${DB_PASSWORD}",
+                )
+
+            test("does not replace an unrelated startup failure even when DB variables are missing") {
+                // given: упал другой бин раньше DataSource
+                val unrelated =
+                    BeanCreationException("legalDocumentStartupSync", "boom", IllegalStateException("bad config"))
+
+                // when / then: исходная причина остаётся другим анализаторам
+                MissingDatabaseSettingsFailureAnalyzer(unresolved).analyze(unrelated).shouldBeNull()
+            }
+
+            test("analyses a connection failure (SQLException in the cause chain)") {
+                // given: URL задан, пароль — нет; подключение не удалось
+                val connectionFailure =
+                    BeanCreationException("flywayInitializer", "boom", RuntimeException(SQLException("refused")))
+
+                // when / then
+                MissingDatabaseSettingsFailureAnalyzer(unresolved).analyze(connectionFailure).shouldNotBeNull()
+            }
+
+            test("recognises DataSource failures by bean name or SQLException anywhere in the chain") {
+                MissingDatabaseSettingsFailureAnalyzer.isDataSourceFailure(RuntimeException(failure)).shouldBeTrue()
+                MissingDatabaseSettingsFailureAnalyzer.isDataSourceFailure(SQLException("x")).shouldBeTrue()
+                MissingDatabaseSettingsFailureAnalyzer.isDataSourceFailure(IllegalStateException("x")).shouldBeFalse()
+            }
         }
     })
