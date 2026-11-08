@@ -2,7 +2,7 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | IN_REVIEW                        |
+| Статус      | IN_TESTING                       |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | tech                             |
 | Зависит от  | F-001 (все задачи)               |
@@ -179,8 +179,36 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
 
 <!-- ============ tech-lead ============ -->
 ## Ревью кода
-- Вердикт: — (IN_TESTING / CHANGES_REQUESTED)
+- Вердикт: **IN_TESTING** (0 blocker, 0 major, 3 minor)
+- Проверено: ветка `F-002/T01` (1 коммит от `main`), `gradlew.bat clean build` — зелёный (15/15 тестов, ktlint, detekt; Docker
+  запущен). Все изменения задачи закоммичены, `version.properties` / `CHANGELOG.md` не тронуты. AC-1…AC-6 реализованы и покрыты
+  тестами по плану; кода приложения нет, слои не затронуты; секретов эксплуатации в репозитории нет (`local` / `test` —
+  только учётки для локальной/тестовой БД, как в плане); стиль спецификаций (FunSpec, конструкторные бины,
+  `@ApplyExtension`, `returnResult` + Kotest-матчеры, given/when/then) соответствует conventions. Учтены 3 minor ревью плана.
+- Оценка отклонений от плана — **все три приняты**:
+  - `hikari.connection-timeout: 5000` вместо `5s` — обосновано: `spring.datasource.hikari.*` связывается напрямую с сеттерами
+    `HikariDataSource` (`setConnectionTimeout(long)`), конвертация `Duration` там не работает. Значение то же (5 с), в YAML есть
+    комментарий о единицах. Ошибка плана, не реализации.
+  - `HealthEndpointTest` (F-001): старая проверка «нет `components`» прямо противоречит контракту T01 (`show-components: always`),
+    утверждённому в architecture.md. Замена сохраняет исходный смысл F-001 (детали не раскрываются) и усиливает его: у каждого
+    компонента ровно ключ `status`. Корректно.
+  - Предынициализация логирования в `LogCapture` — нужна по существу: без неё первый `SpringApplication.run` в свежей JVM делает
+    `LoggerContext.reset()` и отцепляет аппендер, проверка AC-3 «пароля нет в логах» стала бы ложнозелёной. Защита от этого
+    закреплена проверкой `captured.lines.shouldNotBeEmpty()`. `beforeInitialize()/initialize()` у Logback идемпотентны при уже
+    инициализированной системе, подавляющий turbo-фильтр снимается в `initialize`. Принято (см. minor 3 про документирование).
 - Замечания (`[blocker]` / `[major]` / `[minor]`, файл:строка):
+  - [minor] `src/test/kotlin/com/autostatistic/support/LogCapture.kt:41` — `appender.list.toList()` читается без синхронизации,
+    а `ListAppender` пишет в `ArrayList` из других потоков (Hikari housekeeper; в T04–T07 — потоки Tomcat при HTTP-тестах).
+    Возможен `ConcurrentModificationException` / потеря событий — флаки в задачах, которые будут опираться на `LogCapture`.
+    → Копировать под монитором аппендера (`AppenderBase.doAppend` синхронизирован на нём): `synchronized(appender) { appender.list.toList() }`.
+  - [minor] `src/test/kotlin/com/autostatistic/HealthEndpointTest.kt:69` — `forEach` по компонентам проходит вхолостую, если
+    `components` пустой объект. → Перед циклом добавить `.shouldNotBeEmpty()` (или проверить наличие хотя бы `ping`).
+  - [minor] `src/test/kotlin/com/autostatistic/support/LogCapture.kt:60` — в свежей JVM предынициализация выполняется с пустым
+    `StandardEnvironment`, и последующий `SpringApplication.run` внутри блока уже не переинициализирует логирование: `logging.*`
+    из `application*.yaml` (паттерны, конфиг-файл) в перехвате не применятся (уровни применяются). Сейчас не влияет — таких
+    настроек нет. → Указать это ограничение в KDoc `ensureSpringLoggingInitialized`, чтобы при появлении `logging.config` /
+    маскирующих паттернов в T04+ не получить расхождение между тестом и эксплуатацией.
+- Minor-замечания не блокируют; их можно учесть попутно в T02/T04 (первые потребители `LogCapture`).
 
 <!-- ============ qa-engineer ============ -->
 ## Тестирование
@@ -198,3 +226,4 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
 | 2026-11-08 | tech-lead | PLAN_REVIEW → READY | Ревью плана: READY, 3 minor; conventions.md синхронизирован с ADR-0007…0012 |
 | 2026-11-08 | kotlin-backend-developer | READY → IN_PROGRESS | Ветка F-002/T01 от main (5e7aa0d) |
 | 2026-11-08 | kotlin-backend-developer | IN_PROGRESS → IN_REVIEW | PostgreSQL/Flyway/JDBC, V001, профили local/test, compose.yaml, support/*, 5 новых спецификаций, README; 3 minor ревью плана учтены; `gradlew.bat clean build` зелёный (15/15); 3 отклонения описаны в «Реализации» |
+| 2026-11-08 | tech-lead | IN_REVIEW → IN_TESTING | Ревью кода: `gradlew.bat clean build` зелёный (15/15); AC-1…AC-6 реализованы; 3 отклонения от плана приняты; 0 blocker, 0 major, 3 minor (`LogCapture` — синхронизация чтения и KDoc, `HealthEndpointTest` — пустые `components`) |
