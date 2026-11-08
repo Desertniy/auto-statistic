@@ -4,6 +4,7 @@ import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.maps.shouldNotBeEmpty
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -66,7 +67,9 @@ class HealthEndpointTest(
             val body = get("/actuator/health").responseBody.shouldNotBeNull()
 
             body.keys shouldNotContain "details"
-            body["components"].shouldBeInstanceOf<Map<*, *>>().values.forEach { component ->
+            val components = body["components"].shouldBeInstanceOf<Map<*, *>>()
+            components.shouldNotBeEmpty()
+            components.values.forEach { component ->
                 component.shouldBeInstanceOf<Map<*, *>>().keys shouldBe setOf("status")
             }
         }

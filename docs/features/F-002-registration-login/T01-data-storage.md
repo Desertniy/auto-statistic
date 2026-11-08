@@ -2,12 +2,12 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | IN_TESTING                       |
+| Статус      | CHANGES_REQUESTED                |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | tech                             |
 | Зависит от  | F-001 (все задачи)               |
 | Оценка      | M                                |
-| Круг правок | 0                                |
+| Круг правок | 1                                |
 
 <!-- ============ product-manager ============ -->
 ## Описание
@@ -17,18 +17,18 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
 к эксплуатации, в задаче оно только фиксируется в документации.
 
 ## Критерии приёмки
-- [ ] AC-1: Given пустое хранилище и настроенное подключение, When приложение запускается, Then структура данных
+- [x] AC-1: Given пустое хранилище и настроенное подключение, When приложение запускается, Then структура данных
   создаётся автоматически, без ручных скриптов. При повторном запуске она не пересоздаётся и данные не теряются.
-- [ ] AC-2: Given запущенное приложение, When запрошена проверка работоспособности, Then в ответе видно, что хранилище
+- [x] AC-2: Given запущенное приложение, When запрошена проверка работоспособности, Then в ответе видно, что хранилище
   доступно. Given хранилище недоступно, When запрошена проверка, Then статус «не работает».
 - [ ] AC-3: Given хранилище недоступно при старте, When приложение запускается, Then старт завершается понятной ошибкой
   без зависания и без вывода пароля подключения.
-- [ ] AC-4: Given репозиторий, When просмотрены файлы конфигурации, Then параметры подключения (адрес, пользователь,
+- [x] AC-4: Given репозиторий, When просмотрены файлы конфигурации, Then параметры подключения (адрес, пользователь,
   пароль) задаются через окружение, а пароли эксплуатационного хранилища в репозитории отсутствуют.
-- [ ] AC-5: Given чистый клон и окружение, описанное в документации, When выполнен `./gradlew build`, Then
+- [x] AC-5: Given чистый клон и окружение, описанное в документации, When выполнен `./gradlew build`, Then
   интеграционные тесты работают с хранилищем того же типа, что и в эксплуатации, без ручного создания схемы.
   Данные одного теста не влияют на другой.
-- [ ] AC-6: Given документация проекта, When разработчик читает её, Then в ней описаны локальный запуск с хранилищем,
+- [x] AC-6: Given документация проекта, When разработчик читает её, Then в ней описаны локальный запуск с хранилищем,
   требования к окружению для тестов и требование размещать эксплуатационное хранилище в РФ.
 
 ## Открытые вопросы
@@ -212,11 +212,59 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
 
 <!-- ============ qa-engineer ============ -->
 ## Тестирование
+Прогон: `gradlew.bat clean build` (Docker Desktop 27.2.0) — 22 теста, 21 зелёный, **1 красный — воспроизводит дефект D-1**;
+`ktlintCheck`, `detekt` — зелёные. Тесты QA помечены «QA» в колонке «Тип».
+
 | Кейс | Проверяет AC | Тип (auto/manual) | Результат |
 |------|--------------|-------------------|-----------|
+| Пустая БД: первый старт применяет V001 (`success = true`); повторный старт — история и `installed_on` не изменились, строка-проба на месте (`DatabaseMigrationTest`) | AC-1 | auto | pass |
+| Ручная: jar с профилем `local` на чистом `postgres:18-alpine` → «Successfully applied 1 migration»; создана таблица-проба; перезапуск БД и приложения → «Schema is up to date», `installed_on` и строка-проба на месте | AC-1 | manual | pass |
+| Health при доступной БД: `200`, `db = UP`, ключа `details` нет ни на одном уровне (`DatabaseHealthTest`) | AC-2 | auto | pass |
+| У каждого компонента health ровно ключ `status`, список компонентов не пуст (`HealthEndpointTest`, усилен QA по minor ревью) | AC-2 | auto | pass |
+| БД остановлена во время работы: `503`, `status = DOWN`, `db = DOWN`, ответ < 15 с (`DatabaseHealthDownTest`) | AC-2 | auto | pass |
+| Ручная: `docker stop` БД → `curl /actuator/health` = `503`, `db: DOWN` за 5 с; БД снова запущена → `200`, `UP` | AC-2 | manual | pass |
+| Старт на закрытом порту: ошибка подключения < 30 с, маркера пароля нет в цепочке исключений и логах (`DatabaseUnavailableStartupTest`) | AC-3 | auto | pass |
+| Старт с неверным паролем на доступной БД: «password authentication failed», маркера пароля нет в цепочке и логах (`DatabaseStartupFailureTest`) | AC-3 | auto (QA) | pass |
+| **Старт на «зависшем» сервере БД (TCP принимает, протокол не отвечает): старт должен завершиться ошибкой ≤ 20 с** (`DatabaseStartupFailureTest` / «startup against a database host that accepts connections but never responds fails without hanging») | AC-3 | auto (QA) | **fail — D-1** |
+| Старт без профиля и без `DB_*`: падает сразу (< 20 с) на конфигурации DataSource, к «умолчаниям» не подключается (`DatabaseStartupFailureTest`) | AC-3, AC-4 | auto (QA) | pass (см. замечание З-1) |
+| `application.yaml`: `spring.datasource.url/username/password` = `${DB_URL}`/`${DB_USERNAME}`/`${DB_PASSWORD}` (`DatasourceConfigurationTest`) | AC-4 | auto | pass |
+| Приложение без профиля стартует и подключается к БД, заданной только через `DB_URL`/`DB_USERNAME`/`DB_PASSWORD` (`current_user` = заданный) (`ProductionDatasourceConfigurationTest`) | AC-4 | auto (QA) | pass |
+| Во всех `application*.yaml` из `src/main/resources` пароль БД — только `${DB_PASSWORD}`, исключение — профиль `local` с `localhost` (`ProductionDatasourceConfigurationTest`) | AC-4 | auto (QA) | pass |
+| Тестовая БД — PostgreSQL 18, все миграции применены автоматически (`TestDatabaseEnvironmentTest`) | AC-5 | auto (QA) | pass |
+| `compose.yaml`, профиль `test` и `PostgresContainers` используют один образ `postgres:18-alpine` (`TestDatabaseEnvironmentTest`) | AC-5 | auto (QA) | pass |
+| Контекст с `DataSource` и применёнными миграциями Flyway (`AutoStatisticApplicationTest`); тесты F-001 (`PortInUseTest`, `ServerPortOverrideTest`) зелёные с БД | AC-5 | auto | pass |
+| Изоляция: тесты, меняющие глобальное состояние (остановка БД, перезапуск, неверный пароль, «зависший» сервер), — на собственных контейнерах/портах; общий контейнер не трогают | AC-5 | manual (ревью кода тестов) | pass |
+| README: требования (JDK 17, Docker), локальный запуск, `DB_*`, правила изоляции, запуск тестов через Gradle, размещение БД/копий/логов с ПДн в РФ, ссылка на ADR-0007 | AC-6 | manual | pass (см. замечание З-2) |
 
-- Вердикт: — (DONE / CHANGES_REQUESTED)
+Исправления тестового кода по minor ревью кода: `LogCapture` — копирование событий под монитором аппендера
+(`synchronized(appender)`), KDoc об ограничении предынициализации логирования; `HealthEndpointTest` — `components.shouldNotBeEmpty()`
+перед циклом.
+
+- Вердикт: **CHANGES_REQUESTED** (1 major)
 - Найденные дефекты (шаги, ожидаемо, фактически):
+  - **D-1 [major] AC-3: старт зависает, если сервер БД принимает TCP-соединение, но не отвечает по протоколу**
+    (зависший/перегруженный PostgreSQL, балансировщик/прокси/VPN, принимающий соединение).
+    - Шаги: (1) открыть на 127.0.0.1 сокет, который принимает соединения и ничего не отвечает (`ServerSocket(0)` без `accept()` —
+      соединение принимает ядро); (2) запустить приложение с `--spring.datasource.url=jdbc:postgresql://127.0.0.1:<порт>/x`.
+      Автотест: `DatabaseStartupFailureTest` → «startup against a database host that accepts connections but never responds fails
+      without hanging» (сейчас красный, `TimeoutException` через 20 с).
+    - Ожидаемо: старт завершается понятной ошибкой подключения за ограниченное время (порядка `connection-timeout` 5 с).
+    - Фактически: `SpringApplication.run` висит в `ConnectionFactoryImpl.enableSSL` → `PGStream.receiveChar` (чтение без таймаута);
+      при замере не завершился и за 400 с. На этой машине то же воспроизвелось с немаршрутизируемым `10.255.255.1:5432`
+      (сетевой посредник принимает TCP): «Read timed out» только через 88 с. Hikari `connection-timeout: 5000` и драйверный
+      `connectTimeout: 5` ограничивают лишь получение соединения из пула и TCP-connect, но не согласование SSL/аутентификацию.
+    - Предложение (проверено QA временным аргументом, затем откачено): добавить драйверный `loginTimeout` —
+      `spring.datasource.hikari.data-source-properties.loginTimeout: 5` в `application.yaml`; с ним тест зелёный, старт падает за ~7 с.
+      Решение о значении/дополнительном `socketTimeout` — за разработчиком/архитектором.
+- Замечания (не дефекты, не блокируют):
+  - З-1 [minor] Без `DB_*` (эксплуатационная конфигурация) старт падает с `'url' must start with "jdbc"` в длинной цепочке
+    `BeanCreationException`; имя `DB_URL` нигде не упоминается (ни в исключении, ни в логах). Формально AC-3 касается
+    недоступной БД, а не отсутствующих параметров, но диагностика неочевидна. Можно учесть попутно (например, валидацией
+    `DB_*` при старте с понятным сообщением) или вынести в техдолг.
+  - З-2 [minor] README: при локальном запуске порт `5432` может быть занят установленным локально PostgreSQL (на машине QA —
+    служба `postgres.exe`): `docker compose up` проходит, но приложение с профилем `local` подключается к чужому серверу и
+    падает с «password authentication failed». Стоит добавить подсказку (освободить порт или переопределить
+    `--spring.datasource.url`/порт в compose).
 
 ## Журнал
 | Дата | Агент | Изменение статуса | Комментарий |
@@ -227,3 +275,4 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
 | 2026-11-08 | kotlin-backend-developer | READY → IN_PROGRESS | Ветка F-002/T01 от main (5e7aa0d) |
 | 2026-11-08 | kotlin-backend-developer | IN_PROGRESS → IN_REVIEW | PostgreSQL/Flyway/JDBC, V001, профили local/test, compose.yaml, support/*, 5 новых спецификаций, README; 3 minor ревью плана учтены; `gradlew.bat clean build` зелёный (15/15); 3 отклонения описаны в «Реализации» |
 | 2026-11-08 | tech-lead | IN_REVIEW → IN_TESTING | Ревью кода: `gradlew.bat clean build` зелёный (15/15); AC-1…AC-6 реализованы; 3 отклонения от плана приняты; 0 blocker, 0 major, 3 minor (`LogCapture` — синхронизация чтения и KDoc, `HealthEndpointTest` — пустые `components`) |
+| 2026-11-08 | qa-engineer | IN_TESTING → CHANGES_REQUESTED | 18 кейсов (14 auto, 4 manual), +7 автотестов QA (`DatabaseStartupFailureTest`, `ProductionDatasourceConfigurationTest`, `TestDatabaseEnvironmentTest`); minor ревью в тестовом коде исправлены; `gradlew.bat clean build`: 21/22, красный тест воспроизводит D-1 [major] — старт зависает на сервере БД, принимающем TCP без ответа (нет `loginTimeout`); 2 minor-замечания (З-1, З-2) |

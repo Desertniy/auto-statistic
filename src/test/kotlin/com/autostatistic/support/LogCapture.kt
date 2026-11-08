@@ -38,7 +38,9 @@ object LogCapture {
         root.addAppender(appender)
         try {
             val result = runCatching(block)
-            return Captured(result, appender.list.toList().map(::format))
+            // ListAppender пишет в ArrayList из чужих потоков (Hikari, Tomcat); doAppend синхронизирован на аппендере.
+            val events = synchronized(appender) { appender.list.toList() }
+            return Captured(result, events.map(::format))
         } finally {
             root.detachAppender(appender)
             appender.stop()
@@ -53,6 +55,11 @@ object LogCapture {
      * Первая инициализация логирования Spring Boot сбрасывает Logback (`LoggerContext.reset()`) и отцепляет
      * подключённые аппендеры. Инициализируем заранее: если она уже выполнена, вызовы ничего не делают, и запуск
      * приложения внутри блока аппендер не отцепит.
+     *
+     * Ограничение: в свежей JVM инициализация выполняется с пустым `StandardEnvironment`, и `SpringApplication.run`
+     * внутри блока логирование уже не переинициализирует — `logging.config` и паттерны из `application*.yaml`
+     * в перехвате не применяются (уровни применяются). Если появятся маскирующие паттерны или свой конфиг Logback,
+     * проверку маскирования нужно делать с учётом этого расхождения с эксплуатацией.
      */
     private fun ensureSpringLoggingInitialized() {
         val loggingSystem = LoggingSystem.get(LogCapture::class.java.classLoader)
