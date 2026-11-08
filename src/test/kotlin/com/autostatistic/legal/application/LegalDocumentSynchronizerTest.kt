@@ -128,9 +128,15 @@ class LegalDocumentSynchronizerTest :
                         .synchronize(listOf(policy, consent).map { it.toDefinition() })
                 }
 
-            // then: текущие версии есть (соседа), о неопубликованной версии оператора есть запись в логе
+            // then: текущие версии есть (соседа), о неопубликованной версии оператора — WARN с нейтральным текстом
             repository.findAll() shouldContainExactly listOf(neighbourPolicy, consent)
-            events.joinToString("\n") { it.formattedMessage } shouldContain "'privacy-policy-stub-1'"
+            val warning =
+                events.first {
+                    it.level == Level.WARN &&
+                        it.formattedMessage.contains("'privacy-policy-stub-1'")
+                }
+            warning.formattedMessage shouldContain "not inserted: id or (type, effective-from) already taken"
+            events.none { it.formattedMessage.contains("published concurrently") } shouldBe true
         }
     })
 

@@ -26,14 +26,18 @@ class LegalDocumentSynchronizer(
         val plan = planSync(repository.findAll(), configured)
         val now = Instant.now(clock)
         plan.toInsert.forEach { document ->
-            val inserted = repository.insertIfAbsent(document, now)
-            log.info(
-                if (inserted) {
-                    "Legal document version '${document.id}' (${document.type}, effective from ${document.effectiveFrom}) published"
-                } else {
-                    "Legal document version '${document.id}' was published concurrently by another instance"
-                },
-            )
+            if (repository.insertIfAbsent(document, now)) {
+                log.info(
+                    "Legal document version '${document.id}' (${document.type}, " +
+                        "effective from ${document.effectiveFrom}) published",
+                )
+            } else {
+                // ON CONFLICT без цели: занят id или пара (type, effective-from) — возможно, другой версией соседа.
+                log.warn(
+                    "Legal document version '${document.id}' not inserted: " +
+                        "id or (type, effective-from) already taken (concurrent start?)",
+                )
+            }
         }
         plan.conflicts.forEach { log.error(it.message()) }
         ensureCurrentVersions()

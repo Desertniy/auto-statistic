@@ -11,9 +11,10 @@ import java.sql.SQLException
  * Понятная диагностика старта без параметров подключения к БД (эксплуатационная конфигурация без умолчаний, ADR-0007).
  *
  * Если `spring.datasource.url/username/password` остались неразрешёнными плейсхолдерами `${DB_*}` и старт упал на
- * DataSource (не создался бин `dataSource` или не удалось подключиться — `SQLException` в цепочке причин), отчёт
- * содержит список незаданных переменных окружения вместо малопонятного `'url' must start with "jdbc"`. Посторонние
- * ошибки старта не подменяются — их разбирают другие анализаторы.
+ * DataSource (не создался бин `dataSource` или не удалось подключиться — `SQLException` с SQLState `08*`/`28*`
+ * в цепочке причин), отчёт содержит список незаданных переменных окружения вместо малопонятного
+ * `'url' must start with "jdbc"`. Посторонние ошибки старта (в т.ч. прочие ошибки SQL — сбой миграции Flyway)
+ * не подменяются — их разбирают другие анализаторы.
  * Значения свойств в отчёт не попадают (только имена переменных) — пароль не раскрывается.
  *
  * Регистрируется в `META-INF/spring.factories` (не бин); [Environment] передаёт Spring Boot.
@@ -54,11 +55,20 @@ class MissingDatabaseSettingsFailureAnalyzer(
                 "spring.datasource.password" to "DB_PASSWORD",
             )
 
-        /** Сбой создания бина `dataSource` или подключения к БД где-либо в цепочке причин. */
+        /**
+         * SQLState классов «нет соединения» (`08…`, например `08001`) и «ошибка авторизации» (`28…`, например `28P01` —
+         * неверный пароль). Прочие ошибки SQL (сбой миграции, синтаксис) — не про параметры подключения.
+         */
+        private val CONNECTION_SQL_STATE_CLASSES = listOf("08", "28")
+
+        /** Сбой создания бина `dataSource` или подключения/аутентификации к БД где-либо в цепочке причин. */
         internal fun isDataSourceFailure(failure: Throwable): Boolean =
             generateSequence(failure) { it.cause }
                 .take(MAX_CAUSE_DEPTH)
-                .any { (it is BeanCreationException && it.beanName == DATA_SOURCE_BEAN) || it is SQLException }
+                .any { (it is BeanCreationException && it.beanName == DATA_SOURCE_BEAN) || it.isConnectionSqlFailure() }
+
+        private fun Throwable.isConnectionSqlFailure(): Boolean =
+            this is SQLException && CONNECTION_SQL_STATE_CLASSES.any { sqlState?.startsWith(it) == true }
 
         /** Переменные, чьи свойства не заданы или остались неразрешённым плейсхолдером. */
         internal fun missingDatabaseVariables(property: (String) -> String?): List<String> =

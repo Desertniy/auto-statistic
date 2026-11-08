@@ -30,7 +30,7 @@ class LegalDocumentConcurrentStartupTest :
                     List(2) {
                         executor.submit<ConfigurableApplicationContext> {
                             start.await()
-                            AppRunner.run(container, V2_CONFIG)
+                            AppRunner.runConcurrently(container, V2_CONFIG)
                         }
                     }
 

@@ -2,7 +2,7 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | READY                            |
+| Статус      | IN_REVIEW                        |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | tech                             |
 | Зависит от  | F-002/T02                        |
@@ -130,10 +130,77 @@
 
 <!-- ============ kotlin-backend-developer ============ -->
 ## Реализация
-- **Изменённые файлы:** ...
-- **Что сделано:** ...
-- **Тесты:** какие добавлены, как запустить
-- **Отклонения от плана:** (и почему)
+- **Изменённые файлы:**
+  - сборка: `gradle/libs.versions.toml` (`spring-boot-starter-mail`, без версии), `build.gradle.kts`;
+  - main: `shared/domain/EmailAddress.kt`; `shared/infrastructure/WebProperties.kt`, `WebLinks.kt`, `WebConfiguration.kt`;
+    `mail/application/EmailSender.kt` (`EmailKind`, `EmailMessage`, `EmailDeliveryFailed`, `EmailSender`);
+    `mail/infrastructure/AppMailProperties.kt` (+ `MailMode`), `MailConfiguration.kt`, `StubEmailSender.kt` (+ `CapturedEmails`),
+    `SmtpEmailSender.kt`; `application.yaml`, `application-local.yaml`;
+  - техдолг T02: `legal/application/LegalDocumentSynchronizer.kt`, `shared/infrastructure/MissingDatabaseSettingsFailureAnalyzer.kt`;
+  - test: `shared/domain/EmailAddressTest.kt`, `shared/infrastructure/WebLinksTest.kt`, `mail/MailStubProfileTest.kt`,
+    `mail/infrastructure/{StubEmailSenderTest, SmtpEmailSenderTest, MailConfigurationTest, MailConfigurationSecretsTest}.kt`,
+    `support/ProductionMailSettings.kt` (новые); `support/AppRunner.kt`, `legal/LegalDocumentConcurrentStartupTest.kt`,
+    `legal/application/LegalDocumentSynchronizerTest.kt`, `shared/infrastructure/{MissingDatabaseSettingsFailureAnalyzerTest,
+    DatabaseStartupFailureTest, ProductionDatasourceConfigurationTest}.kt`, `src/test/resources/application-test.yaml`;
+  - `README.md` (раздел «Письма и ссылки на веб-интерфейс»: таблица переменных, Mailpit).
+- **Что сделано:**
+  - `EmailAddress.parse` — trim → `Blank`; > 254 → `TooLong`; формат по architecture.md (локальная часть ≤ 64, домен ≥ 2 метки
+    1–63 без `-` по краям, только ASCII) → `InvalidFormat`; результат в нижнем регистре; `toString()` = адрес.
+  - Порт `EmailSender` → `Either<EmailDeliveryFailed, Unit>`; `EmailMessage.toString()` без темы и тела (там ссылки с токенами).
+  - `AppMailProperties` (`app.mail.mode` = `smtp` по умолчанию / `stub`, `from-address`, `from-name`): при `smtp` невалидный
+    или пустой `from-address` → старт падает с `app.mail.from-address (APP_MAIL_FROM_ADDRESS) must be a valid email when app.mail.mode=smtp`.
+  - `WebProperties` (`app.web.base-url`, обязателен во всех режимах, абсолютный `http(s)` с хостом) и `WebLinks.link(path, query)` —
+    в `shared.infrastructure`, подключаются `WebConfiguration`; `MailConfiguration` от них не зависит (minor 2 ревью плана).
+  - `MailConfiguration`: `stub` ⇒ `StubEmailSender` (бин типа `StubEmailSender`, поэтому доступен и как `EmailSender`, и как
+    `CapturedEmails`); `smtp`/не задано ⇒ `SmtpEmailSender`, без `JavaMailSender` (нет `spring.mail.host`) — `app.mail.mode=smtp requires spring.mail.host (SPRING_MAIL_HOST)`.
+  - `StubEmailSender`: `ConcurrentHashMap<EmailAddress, CopyOnWriteArrayList>` с комментарием-причиной; лог INFO
+    `Email captured by stub: kind=…, to=…`.
+  - `SmtpEmailSender`: письмо собирается в `MimeMessagePreparator` (`MimeMessageHelper` UTF-8, `From` с именем, `text/plain`),
+    поэтому `MessagingException`/`UnsupportedEncodingException` приходят как `MailException` (minor 3 ревью плана); `catch (MailException)` ⇒
+    ERROR `Email delivery failed: kind=…, to=…, error=<SimpleName>` без `message`/стека ⇒ `Left`. `buildMimeMessage` (internal) —
+    тот же код сборки для теста кодировки.
+  - Конфигурация по плану: `spring.mail.default-encoding`, таймауты 5 с, STARTTLS, `management.health.mail.enabled: false`;
+    SMTP-хост/логин/пароль только из окружения; профили `local`/`test` — `stub` и `base-url: http://localhost:3000`.
+  - **Замечание T02 (1), low:** `LegalDocumentSynchronizer` при `insertIfAbsent == false` пишет WARN
+    `Legal document version '<id>' not inserted: id or (type, effective-from) already taken (concurrent start?)` вместо ложного INFO
+    «published concurrently»; тест гонки проверяет уровень WARN, текст и отсутствие старого сообщения.
+  - **Замечание T02 (2), low:** `MissingDatabaseSettingsFailureAnalyzer` учитывает `SQLException` только с SQLState классов
+    `08*` (нет соединения) и `28*` (аутентификация); тесты: `08001`, `28P01` анализируются, `42601` (сбой миграции при незаданном
+    только `DB_PASSWORD`) и `SQLException` без SQLState — нет.
+- **Тесты:** `gradlew.bat clean build` (нужен Docker) — зелёный: 169 тестов PASSED (было 101, +68), ktlint и detekt чисты.
+  - `EmailAddressTest` — нормализация, 254/255 символов, пробельный ввод, допустимые/недопустимые форматы (локальная часть 64/65, метка 63/64);
+  - `StubEmailSenderTest` (AC-2/AC-3) — `lastFor`/`allFor`, разные получатели, поиск по нормализованному адресу; лог содержит
+    kind и адрес и не содержит темы, ссылки и маркера-токена (`LogCapture`); `EmailMessage.toString()` без содержимого;
+  - `SmtpEmailSenderTest` (AC-4/AC-6) — закрытый порт, таймауты 1 с ⇒ `Left(EmailDeliveryFailed)` без исключения, ERROR без
+    токена и темы; `Content-Type` `text/plain; charset=UTF-8`, `From` с адресом и кириллическим именем, тема/тело на кириллице
+    после сериализации читаются без искажений (`=?UTF-8?`);
+  - `MailConfigurationTest` (AC-5, `ApplicationContextRunner` + `MailSenderAutoConfiguration`) — без/с невалидным `from-address`,
+    без `base-url`, относительный/`ftp`/`mailto` `base-url`, без `spring.mail.host` ⇒ старт падает с именем параметра; всё задано ⇒
+    `SmtpEmailSender`; `stub` ⇒ `StubEmailSender` = `CapturedEmails`, `base-url` обязателен и в `stub`;
+  - `WebLinksTest` (AC-6) — базовый URL со слешем/без, с путём, путь без ведущего `/`, строгое кодирование query (`+`, `=`, `&`,
+    пробел, `/`, кириллица), проверки `WebProperties`;
+  - `MailConfigurationSecretsTest` (AC-1) — в `application*.yaml` из main нет `spring.mail.host/username/password`, в основном нет
+    `from-address`/`base-url`; таймауты и выключенный mail health;
+  - `MailStubProfileTest` (AC-2/AC-6, `@SpringBootTest`, профиль `test`) — приложение использует заглушку, `JavaMailSender` нет,
+    письмо читается через `CapturedEmails.lastFor`, ссылка от `http://localhost:3000`.
+  - Запуск: `gradlew.bat build` или выборочно `gradlew.bat test --tests "com.autostatistic.mail.*"`.
+- **Отклонения от плана:**
+  - `MailProperties` → `AppMailProperties`; `WebProperties`/`WebLinks` включаются `shared.infrastructure.WebConfiguration`, а не
+    `MailConfiguration` (minor 1–2 ревью плана). Сборка письма — в `MimeMessagePreparator` (minor 3).
+  - `WebProperties` хранит проверенный адрес в `validatedBaseUrl: URI` (не-null), чтобы `WebLinks` не разыменовывал nullable;
+    `baseUrl: URI?` остаётся параметром привязки. `AppMailProperties.sender: EmailAddress?` — разобранный адрес для `SmtpEmailSender`
+    (конструктор `SmtpEmailSender(mailSender, from: EmailAddress, fromName)` вместо всего `props`).
+  - `WebLinks`: значения query передаются как URI-переменные (`queryParam(name, "{pN}")` + `encode().buildAndExpand`), т.к.
+    `encode()` без переменных оставляет `+`/`=`/`&` в значениях как есть.
+  - `EmailMessage.toString()` переопределён (без темы/тела) — защита от случайного логирования ссылок с токенами.
+  - Тесты эксплуатационного профиля T01 (`DatabaseStartupFailureTest`, `ProductionDatasourceConfigurationTest`) получают
+    `support/ProductionMailSettings.args` (`base-url`, `from-address`, `spring.mail.host`) — иначе старт падал бы на новых
+    обязательных параметрах, а не на проверяемой БД (риск, отмеченный в плане).
+  - `LegalDocumentConcurrentStartupTest` (QA T02) стабильно падал в полной сборке ветки (и воспроизводился на `main` при запуске
+    поднабора спецификаций): два одновременных `SpringApplication.run` в одной JVM гоняются за общий Logback при
+    переинициализации логирования (`Unable to find Spring Environment in logger context`) — гонка теста, не кода приложения.
+    Добавлен `AppRunner.runConcurrently` (без `LoggingApplicationListener`), тест переведён на него; проверяемый сценарий
+    (гонка миграций и публикации версий) не изменился.
 
 <!-- ============ tech-lead ============ -->
 ## Ревью кода
@@ -154,3 +221,5 @@
 | 2026-10-24 | product-manager | — → DRAFT | Задача создана при декомпозиции MVP (PRD, раздел 12) |
 | 2026-11-08 | architect | DRAFT → PLAN_REVIEW | Технический план: SMTP через spring-boot-starter-mail, режимы stub/smtp, EmailSender → Either, WebLinks, проверка конфигурации при старте (ADR-0011); EmailAddress перенесён сюда из T04 как тип получателя; «Зависит от»: F-001 → F-002/T02 (нужны Arrow из T02 и тестовый профиль/support из T01) |
 | 2026-11-08 | tech-lead | PLAN_REVIEW → READY | Ревью плана: READY, 4 minor (AppMailProperties, WebProperties в shared, MessagingException вне catch) |
+| 2026-11-08 | kotlin-backend-developer | READY → IN_PROGRESS | Ветка F-002/T03 от main (1.0.6, T01 и T02 слиты) |
+| 2026-11-08 | kotlin-backend-developer | IN_PROGRESS → IN_REVIEW | EmailAddress, порт EmailSender, StubEmailSender/SmtpEmailSender, AppMailProperties, WebProperties/WebLinks в shared, проверка конфигурации при старте; 4 minor ревью плана учтены; закрыты 2 low-замечания T02 (WARN при проигранной вставке, SQLState 08*/28* в анализаторе); стабилизирован LegalDocumentConcurrentStartupTest; `gradlew.bat clean build` зелёный (169/169) |

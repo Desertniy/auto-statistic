@@ -15,7 +15,17 @@ spring:
         # TCP, но не отвечает по протоколу: у pgjdbc умолчание loginTimeout=0 перекрывает DriverManager.setLoginTimeout,
         # который выставляет Hikari. socketTimeout не задаём: он ограничил бы и длинные запросы (миграции, отчёты).
         loginTimeout: 5
+  # Почта (F-002/T03, ADR-0011). Транспорт SMTP — только из окружения: SPRING_MAIL_HOST, SPRING_MAIL_PORT,
+  # SPRING_MAIL_USERNAME, SPRING_MAIL_PASSWORD (секреты в репозитории не хранятся).
+  mail:
+    default-encoding: UTF-8
+    properties:
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
+      mail.smtp.starttls.enable: true
 management:
+  health.mail.enabled: false # недоступность почты не делает приложение DOWN (ADR-0011)
   endpoints.web.exposure.include: health
   endpoint.health:
     show-components: always
@@ -35,3 +45,9 @@ app:
         effective-from: 2026-01-01
         stub: true
         text-location: classpath:legal/personal-data-consent-stub-1.md
+  mail:
+    # smtp — эксплуатация (умолчание); stub — письма перехватываются в памяти (профили local и test).
+    mode: smtp
+    from-name: auto-statistic
+    # app.mail.from-address (APP_MAIL_FROM_ADDRESS) — без умолчания, обязателен при mode=smtp.
+  # app.web.base-url (APP_WEB_BASE_URL) — базовый адрес веб-интерфейса для ссылок в письмах; без умолчания, обязателен.
