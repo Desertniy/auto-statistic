@@ -29,7 +29,8 @@
   `detail` (рус.), `instance`, расширение `code`; для `validation-failed` — `errors[]` `{field, code, message}` со всеми ошибками
   полей сразу. ProblemDetail проекта создаётся только фабрикой `shared.api.ApiProblems`; стек-трейсы, имена классов и SQL наружу не попадают.
 - DTO запросов — nullable-поля (`String?`, `Boolean?`), разбор в доменные типы — smart-конструкторами с накоплением ошибок.
-  Bean Validation (`spring-boot-starter-validation`) не подключается (ADR-0008).
+  Bean Validation (`spring-boot-starter-validation`) не подключается (ADR-0008); импорт `jakarta.validation.*` запрещён detekt
+  `ForbiddenImport` (с F-002/T04: пакет попадает на classpath транзитивно через springdoc/swagger-core, ADR-0013).
 - Транзакции — на уровне application-сервисов через `shared.application.TransactionRunner.inTransaction { … }`
   (`Left` → откат, ADR-0008). **`@Transactional` на методах, возвращающих `Either`, запрещён** (откатывает только по исключению);
   `@Transactional` не в контроллерах и не в domain.
@@ -41,6 +42,29 @@
   что нужно двум и более контекстам.
 - Бины-фильтры Spring Security создаются внутри конфигурации цепочки, а не как `@Component`/`@Bean` (иначе Boot регистрирует
   их ещё и сервлет-фильтром).
+
+## API-спецификация (OpenAPI)
+> Предложено architect (ADR-0013, F-002/T04), согласуется tech-lead на ревью плана.
+
+- **Любой новый или изменённый эндпоинт отражается в `docs/api/openapi.yaml` в той же задаче** (и в той же ветке). Файл
+  генерируется из кода командой `./gradlew updateOpenApiSpec` (Windows: `gradlew.bat updateOpenApiSpec`, нужен Docker) и руками
+  не редактируется; `OpenApiSpecificationTest` роняет `build`, если файл расходится с кодом. Изменение файла коммитится вместе
+  с кодом эндпоинта.
+- Аннотации `io.swagger.v3.oas.annotations.*` — только в слое `api` (контроллеры, DTO) и в `shared.api`; domain/application
+  их не импортируют.
+- У каждой операции: `@Operation(operationId = "<camelCase, уникальный>", summary = "<рус.>")`, тег контроллера (`@Tag`),
+  описанные **все** статусы 2xx/4xx, которые операция возвращает по замыслу (`500` не описывается). Ответ `ResponseEntity<*>` —
+  с явной схемой `200`/`2xx` (`@ApiResponse(content = [Content(schema = Schema(implementation = …))])`).
+- Ошибки — `application/problem+json` со схемами из `shared.api` (`ProblemDetail`, `ValidationProblemDetail`); на каждый
+  возможный `code` — пример (`@ExampleObject`, имя примера = `code`); у операций с JSON-телом `400` — `oneOf
+  [ValidationProblemDetail, ProblemDetail]` (второе — битый JSON). Тексты примеров — `const val` в объекте
+  `<Context>ApiExamples` пакета `api`, совпадают с таблицами кодов в architecture.md фичи.
+- Обязательные для клиента поля DTO запроса (поля nullable по ADR-0008) помечаются `@field:Schema(requiredMode = REQUIRED)`;
+  для полей — `example`, для перечислений и форматов (`date`, `uri`) — проверить результат в сгенерированном файле.
+- Защищённые операции **не** размечаются вручную: требование `bearerAuth` и ответ `401` добавляет `OpenApiCustomizer` по списку
+  публичных путей `SecurityConfiguration` (с F-002/T06). Новый публичный путь — только через этот список.
+- В файле нет секретов и реальных данных: примеры — `user@example.com`, токены — заведомо фиктивные строки.
+- Actuator в спецификацию не входит. `/v3/api-docs` и Swagger UI выключены по умолчанию, включаются только профилем `local`.
 
 ## База данных
 - PostgreSQL 18, миграции Flyway в `src/main/resources/db/migration` (`V<NNN>__<snake_case>.sql`, трёхзначный номер),
@@ -147,4 +171,7 @@
 - [ ] Тесты есть, осмысленны и проходят (`./gradlew build`, включая ktlint и detekt); только Kotest `FunSpec` и Kotest-матчеры, видны по имени в отчёте
 - [ ] Версии — только в каталоге; подавления проверок точечные и с причиной, без baseline
 - [ ] Нет секретов (в коде, логах, ответах, БД в открытом виде), SQL-инъекций, утечки внутренних ошибок в API; ошибки — через `ApiProblems`
+- [ ] Новые/изменённые эндпоинты отражены в `docs/api/openapi.yaml` в этой же задаче (файл регенерирован, не правлен руками):
+  `operationId`, все статусы 2xx/4xx с примерами ProblemDetail по каждому `code`, обязательные поля запроса; diff файла
+  соответствует diff контроллеров/DTO (ADR-0013)
 - [ ] Читаемость: имена, размер функций, отсутствие дублирования

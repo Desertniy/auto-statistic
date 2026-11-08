@@ -2,11 +2,11 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | READY                            |
+| Статус      | PLAN_REVIEW                      |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | feature                          |
 | Зависит от  | F-002/T01, F-002/T02, F-002/T03  |
-| Оценка      | M                                |
+| Оценка      | L                                |
 | Круг правок | 0                                |
 
 <!-- ============ product-manager ============ -->
@@ -38,6 +38,16 @@ FR-PD-2, FR-PD-4.
 - [ ] AC-7 (занятый email): Given уже есть аккаунт с `user@example.com`, When кто-то регистрируется с `USER@example.com`,
   Then ответ такой же, как при успешной регистрации, второй аккаунт не создан, пароль существующего не изменён,
   а владельцу уходит письмо «кто-то пытался зарегистрироваться на ваш email».
+- [ ] AC-8 (спецификация API для frontend; добавлен architect 2026-11-08 по прямому требованию пользователя — «frontend нужен
+  файл с описанным swagger»): Given задача реализована, When frontend открывает файл спецификации OpenAPI в репозитории
+  (`docs/api/openapi.yaml`) без запуска приложения, Then в нём описаны все реализованные эндпоинты API — получение текущих
+  документов и документа по версии (T02) и регистрация: запрос с обязательными полями и примером, успешный ответ, все ошибки
+  в едином формате (коды ошибок полей и ProblemDetail с примерами). Given файл не соответствует коду (эндпоинт добавлен или
+  изменён без обновления файла), When запускается сборка, Then она падает с указанием команды обновления файла.
+  Given приложение в эксплуатационной конфигурации (без профиля `local`), When запрошены описание API или Swagger UI,
+  Then они недоступны.
+- [ ] AC-9 (техническое, замечание QA T03 З-1): Given пустой `APP_MAIL_MODE` при остальных параметрах почты, When приложение
+  стартует, Then используется режим по умолчанию (`smtp`) с отправителем писем — приложение не работает молча без отправителя.
 
 ## Открытые вопросы
 - (нет)
@@ -116,7 +126,8 @@ FR-PD-2, FR-PD-4.
       `DuplicateKeyException` **не перехватывается** (конфликт `id` при UUID v4 — практически невозможен и даёт `500`).
       Цель конфликта — именно `(email)`: прочие нарушения ограничений (`CHECK`, PK) остаются исключениями.
   - `account.api`: `AuthController.register(@RequestBody RegisterRequest, ctx: RequestContext)` → `RegisterRequestParser`
-    (`zipOrAccumulate` по полям, все ошибки сразу) → `RegisterUser` → `202 RegistrationAcceptedResponse(message)`;
+    (`zipOrAccumulate` по полям, все ошибки сразу) → `RegisterUser` → `202 MessageResponse(message)` (`account.api`, общая схема
+    ответов «только сообщение», переиспользуется в T05 — architecture.md, «Спецификация OpenAPI»);
     `OutdatedVersions` ⇒ `400 validation-failed` с `NOT_CURRENT_VERSION` по соответствующим полям. Правила разбора:
     - пароль: `null`/пустая строка ⇒ `REQUIRED`; иначе `PasswordPolicy.validate(raw, parsedEmailOrNull, common)` — пароль
       проверяется **всегда**, email передаётся, только если он валиден (иначе `null`, `EQUALS_EMAIL` неприменимо);
@@ -126,7 +137,8 @@ FR-PD-2, FR-PD-4.
   - Ресурс `src/main/resources/security/common-passwords.txt` — по ADR-0010, п. 6 (источник/коммит SecLists в заголовке,
     фильтр 12–128, обязательно `password1234`).
 - **API-контракт:** `POST /api/v1/auth/register`, тело `RegisterRequest`, ответ `202` с фиксированным `message`, ошибки —
-  таблица кодов полей в architecture.md. Ответ не содержит пароля, токена, ссылки, id пользователя.
+  таблица кодов полей в architecture.md. Ответ не содержит пароля, токена, ссылки, id пользователя. Контракт отражается
+  в `docs/api/openapi.yaml` (операция `register`, см. «Спецификация OpenAPI» ниже).
 - **Модель данных / миграции:** `V003__app_user_consent_verification.sql` — `app_user`, `user_consent`,
   `email_verification_token` с ограничениями и индексами по architecture.md (уникальное ограничение `app_user_email_uk` на
   `email` обязательно — на нём держится `ON CONFLICT (email)`).
@@ -163,11 +175,106 @@ FR-PD-2, FR-PD-4.
     несуществующая и синтаксически неверная версия ⇒ `400` (`NOT_CURRENT_VERSION`), строк в `app_user` для email нет;
     AC-6 — 101 символ ⇒ `field = name`, без имени ⇒ `202`; AC-7 — повтор с `USER@…` ⇒ тот же статус и тело, в `app_user` одна
     строка, `password_hash` не изменился, владельцу письмо `registration-attempt`.
+- **Спецификация OpenAPI (доработка плана 2026-11-08, AC-8)** — [ADR-0013](../../architecture/adr/ADR-0013-openapi-spec-code-first.md),
+  architecture.md «Спецификация OpenAPI», conventions.md «API-спецификация (OpenAPI)»:
+  - **Сборка:** каталог — `springdoc = "3.2.0"`, библиотека `springdoc-openapi-starter-webmvc-ui =
+    { module = "org.springdoc:springdoc-openapi-starter-webmvc-ui", version.ref = "springdoc" }`; в `build.gradle.kts`
+    `implementation(libs.springdoc.openapi.starter.webmvc.ui) { exclude(group = "org.springframework.boot", module = "spring-boot-validation") }`.
+    Проверить `gradlew.bat dependencies --configuration runtimeClasspath`: нет `hibernate-validator`, версии `org.springframework*`,
+    `tools.jackson*`, `kotlin-*` не поднялись относительно BOM Boot 4.1.2 (springdoc 3.2.0 собран против Boot 4.1.2). Если без
+    `spring-boot-validation` springdoc не стартует — вернуть модуль и описать в «Реализации» (ADR-0013, п. 1).
+    `config/detekt/detekt.yml` → `ForbiddenImport`: `jakarta.validation.*` (reason: ADR-0008, Bean Validation не используется).
+  - **Gradle-задачи** (`build.gradle.kts`):
+    - `val openApiSpec = layout.projectDirectory.file("docs/api/openapi.yaml")`;
+    - `tasks.test`: `systemProperty("openapi.spec.path", openApiSpec.asFile.absolutePath)`,
+      `inputs.files(openApiSpec).withPropertyName("openApiSpec").withPathSensitivity(PathSensitivity.RELATIVE)`;
+    - `tasks.register<Test>("updateOpenApiSpec")` — `group = "documentation"`, описание «Regenerates docs/api/openapi.yaml from
+      the code (ADR-0013)», `testClassesDirs`/`classpath` из `sourceSets.test`, `useJUnitPlatform { includeEngines("kotest") }`,
+      те же `spring.profiles.active=test` и `openapi.spec.path`, плюс `systemProperty("openapi.spec.update", "true")`,
+      `filter { includeTestsMatching("com.autostatistic.shared.api.OpenApiSpecificationTest") }`, `outputs.upToDateWhen { false }`.
+      Если фильтр Gradle по классу не срабатывает с Kotest — `systemProperty("kotest.filter.specs", "<FQCN>")`; задача должна
+      запускать ровно одну спецификацию (проверить по отчёту). Общую настройку `test` и `updateOpenApiSpec` не дублировать —
+      вынести в `tasks.withType<Test>().configureEach { … }`.
+  - **Конфигурация:** `application.yaml` — блок `springdoc` из architecture.md (документация выключена, `openapi_3_1`,
+    `show-actuator: false`, `writer-with-order-by-keys: true`, `default-produces-media-type: application/json`);
+    `application-local.yaml` — `springdoc.api-docs.enabled: true`, `springdoc.swagger-ui.enabled: true`. `application-test.yaml`
+    не меняется.
+  - **`shared.api`:**
+    - `OpenApiConfiguration` (`@Configuration(proxyBeanMethods = false)`) — `@Bean fun openApi(): OpenAPI` с `info(title =
+      "auto-statistic API", version = "v1", description = "Ошибки — RFC 7807 ProblemDetail: type urn:auto-statistic:problem:<code>,
+      расширение code; ошибки полей — errors[]")` и `servers(listOf(Server().url("/")))`. Константа `API_VERSION = "v1"`.
+    - `ProblemDetailSchema`, `ValidationProblemDetailSchema` — классы только для документации (`@Schema(name = …)`, KDoc
+      «не создаётся в коде, только схема OpenAPI»), поля и обязательность — по architecture.md; `FieldError` (создаётся в этой
+      задаче) — `@Schema(name = "FieldError")`, все три поля обязательны.
+    - Константы media type: `application/problem+json` — `MediaType.APPLICATION_PROBLEM_JSON_VALUE`.
+  - **Описание эндпоинтов** (аннотации только в `api`; примеры — `const val` в `LegalApiExamples` / `AccountApiExamples`):
+    - `LegalDocumentController` (код T02, поведение не меняется): `@Tag(name = "legal-documents", description = "Политика
+      конфиденциальности и согласие на обработку ПДн")`; `current` — `@Operation(operationId = "getCurrentLegalDocuments",
+      summary = "Текущие версии политики и согласия")`, `200`; `byId` — `operationId = "getLegalDocumentVersion"`, `200` с явной
+      схемой `LegalDocumentResponse` (метод возвращает `ResponseEntity<*>`), `404` `ProblemDetail` с примером
+      `legal-document-not-found` (точные `title`/`detail` из кода, `instance` = `/api/v1/legal-documents/unknown-1`), описание
+      параметра `versionId` с примером `privacy-policy-stub-1`. DTO `LegalDocumentResponse`: примеры полей, `type` — enum.
+    - `AuthController.register`: `@Tag(name = "auth", description = "Регистрация, подтверждение email, вход и выход")`,
+      `@Operation(operationId = "register", summary = "Регистрация с согласием на обработку ПДн", description = "Ответ 202
+      одинаков для нового и уже зарегистрированного email")`; тело — `RegisterRequest` с пометкой обязательности: обязательны
+      `email`, `password`, `personalDataConsent`, `privacyPolicyAccepted`, `privacyPolicyVersionId`, `consentVersionId`; `name` —
+      нет; пример запроса из architecture.md; `202` `MessageResponse` с точным текстом; `400` — `oneOf [ValidationProblemDetail,
+      ProblemDetail]`, примеры: `validation-failed` с несколькими `errors[]` (например `email/INVALID_FORMAT` +
+      `password/TOO_SHORT` + `personalDataConsent/CONSENT_REQUIRED`), `validation-failed` с `NOT_CURRENT_VERSION`, битый JSON
+      (стандартный ProblemDetail Spring). Описание поля `password` — правила из AC-4 (12–128 символов, не равен email, не из
+      списка распространённых).
+    - Actuator не описывается (`show-actuator: false`).
+  - **Файл** `docs/api/openapi.yaml` — сгенерировать `gradlew.bat updateOpenApiSpec`, просмотреть глазами (пути, `operationId`,
+    `required`, примеры, `servers: /`, `info.version: v1`, нет `localhost:<порт>` и версии приложения), закоммитить.
+  - **README:** раздел «Спецификация API» — файл `docs/api/openapi.yaml` (берётся из `main`, генерируется, руками не правится),
+    команда регенерации, падение `build` при расхождении, Swagger UI `http://localhost:8080/swagger-ui.html` в профиле `local`,
+    actuator не входит.
+  - **Тесты:**
+    - `shared/api/OpenApiSpecificationTest` — `@SpringBootTest(webEnvironment = RANDOM_PORT, properties =
+      ["springdoc.api-docs.enabled=true"])`, `@AutoConfigureRestTestClient`, общий контейнер. Один тест: `GET /v3/api-docs.yaml`
+      ⇒ `200`, текст нормализуется (`\r\n` → `\n`, `trimEnd() + "\n"`). Путь — `System.getProperty("openapi.spec.path")`
+      (`shouldNotBeNull()`: без свойства — понятная ошибка «run via Gradle»). Режим `openapi.spec.update=true` ⇒ создать каталоги,
+      записать файл (UTF-8, LF), тест проходит; иначе нет файла ⇒ падение «docs/api/openapi.yaml not found; run ./gradlew
+      updateOpenApiSpec (Windows: gradlew.bat updateOpenApiSpec)»; текст отличается ⇒ падение с номером первой отличающейся
+      строки, ожидаемой и фактической строкой и той же командой. Сообщение — через `withClue`/`fail`, не стек сравнения
+      всего файла.
+    - Дополнительно в той же спецификации (по сгенерированному тексту, разбор YAML через `jackson-dataformat-yaml`, который
+      приходит со springdoc, или поиском строк): есть операции `getCurrentLegalDocuments`, `getLegalDocumentVersion`, `register`;
+      нет путей `/actuator`; `info.version = v1`; `servers[0].url = /` — защищает от «пустого» файла, сгенерированного при
+      сломанном сканировании.
+    - `shared/api/OpenApiDisabledByDefaultTest` — общий контекст (без включения springdoc): `GET /v3/api-docs`, `/v3/api-docs.yaml`,
+      `/swagger-ui.html`, `/swagger-ui/index.html` ⇒ `404` (после T06 — `401`; T06 правит ожидание); и проверка `application.yaml`
+      из `src/main/resources` (как `MailConfigurationSecretsTest`): `springdoc.api-docs.enabled` и `springdoc.swagger-ui.enabled`
+      = `false`.
+    - Ручная проверка (фиксируется в «Реализации»): изменить `summary` у операции ⇒ `gradlew.bat build` красный с подсказкой;
+      `gradlew.bat updateOpenApiSpec` ⇒ зелёный; откатить. Swagger UI открывается в профиле `local`.
+- **Замечание QA T03 З-1 (AC-9)** — пустой `app.mail.mode`: сейчас `MailConfiguration` выбирает бин условиями
+  `@ConditionalOnProperty(havingValue = "stub")` / `(havingValue = "smtp", matchIfMissing = true)`, а пустое значение не совпадает
+  ни с одним ⇒ ноль бинов `EmailSender`, хотя `AppMailProperties.mode` = `SMTP` (Boot превращает пустую строку в `null` ⇒
+  умолчание). С T04 `RegisterUser` требует `EmailSender` ⇒ старт упадёт `NoSuchBeanDefinitionException`. Решение — выбор
+  реализации по **той же привязке**, что у `AppMailProperties`:
+  - в `mail.infrastructure` — `MailModeCondition` (абстрактный `SpringBootCondition`/`Condition`) с наследниками `OnStubMailMode`,
+    `OnSmtpMailMode`: `Binder.get(context.environment).bind("app.mail.mode", MailMode::class.java).orElse(MailMode.SMTP)` и сравнение
+    с ожидаемым режимом; оба бина остаются с конкретными типами (`StubEmailSender` — он же `CapturedEmails` для тестов,
+    `SmtpEmailSender`), `@ConditionalOnProperty` удаляются. Умолчание `SMTP` — одна константа, общая с `AppMailProperties`
+    (например `MailMode.DEFAULT`);
+  - неизвестное значение (`mock`) по-прежнему роняет старт с `app.mail.mode` в причине (`BindException` из `Binder`), регистр не
+    важен (`STUB`/`stub`) — существующие кейсы `MailEnvironmentConfigurationTest` остаются зелёными без изменений;
+  - тесты: включить `MailEnvironmentConfigurationTest > mode value > a blank mode does not start the application without an email
+    sender` (снять `enabled = false` и комментарий З-1) и усилить: при `app.mail.mode=` старт успешен, ровно один `EmailSender`,
+    и это `SmtpEmailSender`; тот же кейс для `app.mail.mode=   ` (пробелы) — один `EmailSender`, либо понятная ошибка старта с
+    `app.mail.mode` (зафиксировать фактическое поведение `Binder` в тесте и «Реализации»).
 - **Декомпозиция:** задача не разбивается (замечание tech-lead о верхней границе M — по усмотрению). Причина: выделение
   «политика паролей + хешер + список» дало бы задачу без проверяемого продуктового результата (AC-2/AC-4 проверяются только
   через регистрацию), а последовательность T04 → T05 → T06 и так строгая. Рекомендуемый порядок внутри задачи для
-  разработчика: shared-типы и `TransactionRunner` → домен пароля + `Argon2PasswordHasher` + ресурс (unit-тесты) → миграция
-  и репозитории (интеграционные тесты) → `RegisterUser` → парсер и контроллер.
+  разработчика: **З-1 (`MailModeCondition`) и инфраструктура OpenAPI + описание `legal-documents` + `OpenApiSpecificationTest`
+  (отдельным коммитом)** → shared-типы и `TransactionRunner` → домен пароля + `Argon2PasswordHasher` + ресурс (unit-тесты) →
+  миграция и репозитории (интеграционные тесты) → `RegisterUser` → парсер и контроллер → аннотации `register` и регенерация
+  `docs/api/openapi.yaml`.
+  Доработка 2026-11-08: OpenAPI и З-1 добавлены в эту задачу по решению оркестратора (ветка F-002/T04 уже создана); оценка
+  M → **L**. Выделение OpenAPI в отдельную задачу рассмотрено и отклонено: она проверяла бы только эндпоинты T02, а в той же
+  ветке всё равно пришлось бы описывать регистрацию; инфраструктурный шаг идёт первым и коммитится отдельно, поэтому ревью
+  может смотреть его изолированно.
 - **Риски:**
   - гонка двух регистраций одного email — закрыта `INSERT … ON CONFLICT (email) DO NOTHING` + чтение существующего в той же
     транзакции (ADR-0007, п. 3): транзакция не переходит в aborted, ответ `202`, письмо владельцу уходит;
@@ -177,6 +284,12 @@ FR-PD-2, FR-PD-4.
     при появлении удаления;
   - Argon2 ~19 MiB/вызов — в тестах параллельно не нагружать (потоковый тест — ровно 2 потока); тайминг-различие веток
     (ADR-0011) принимается; размер ресурса паролей — проверить, что jar не раздувается сверх ~1–2 МБ.
+  - OpenAPI (ADR-0013): тест сравнивает файл с аннотациями, а не с фактическими ответами — коды/тексты в примерах сверять
+    с `RegistrationApiTest`/`LegalDocumentApiTest` и таблицами architecture.md; транзитивные зависимости springdoc (Jackson 2 из
+    `swagger-core`, webjar Swagger UI ~несколько МБ) — проверить дерево зависимостей; лишний Spring-контекст в тестах
+    (`springdoc.api-docs.enabled=true`) — несколько секунд; если Kotlin-nullability или `@field:Schema` дают не тот `required` —
+    видно в сгенерированном файле, править аннотации, а не файл.
+  - З-1: `Condition` выполняется до создания бинов — читать только `Environment` через `Binder`, не бины.
 
 <!-- ============ tech-lead ============ -->
 ## Ревью плана
@@ -261,3 +374,4 @@ FR-PD-2, FR-PD-4.
 | 2026-11-08 | tech-lead | PLAN_REVIEW → NEEDS_REWORK | Ревью плана: NEEDS_REWORK → architect: гонка DuplicateKeyException внутри транзакции (aborted tx в PostgreSQL → 500), existingUserId в ветке гонки, нет теста гонки; 5 minor |
 | 2026-11-08 | architect | NEEDS_REWORK → PLAN_REVIEW | Доработка плана по ревью: занятый email — `INSERT … ON CONFLICT (email) DO NOTHING` + `findByEmail` в той же транзакции (единый путь для занятого email и гонки, транзакция не ломается, `existingUserId` известен всегда, READ COMMITTED); тесты транзакции после конфликта и двух параллельных регистраций; `PasswordPolicy.validate(…, email: EmailAddress?, …)`; синтаксически неверный id версии ⇒ `NOT_CURRENT_VERSION`; ADR-0007 п. 3 и ADR-0010 п. 3 уточнены, architecture.md синхронизирован (`mutableClock()`); задача не разбивается (обоснование в плане) |
 | 2026-11-08 | tech-lead | PLAN_REVIEW → READY | Повторное ревью плана: READY, замечания круга 1 закрыты (ON CONFLICT + чтение в той же транзакции при READ COMMITTED, тест гонки, `email?` в PasswordPolicy, коды версий); 2 minor (интеграционные тесты consent/token репозиториев, сбор исключений потоков); conventions.md «База данных» синхронизирован с ADR-0007 п. 3 |
+| 2026-11-08 | architect | READY → PLAN_REVIEW | Ветка F-002/T04 создана architect от актуального main (1.0.7) по решению оркестратора — отступление от раздела 7 WORKFLOW (обычно ветку создаёт разработчик), чтобы не коммитить план в main; разработчик продолжает в этой ветке. Доработка плана по новому требованию пользователя: спецификация OpenAPI для frontend (ADR-0013) — springdoc 3.2.0, `docs/api/openapi.yaml`, `OpenApiSpecificationTest` в `build`, `updateOpenApiSpec`, описание `legal-documents` (T02) и `register`, actuator не входит, документация выключена вне профиля `local`; добавлены AC-8 (продуктовое — прямое требование пользователя) и AC-9 (замечание QA T03 З-1: выбор `EmailSender` по привязке `app.mail.mode` через `MailModeCondition`, включить отключённый тест); `RegistrationAcceptedResponse` → общий `MessageResponse`; оценка M → L |

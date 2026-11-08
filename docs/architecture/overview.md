@@ -8,6 +8,7 @@
 F-012 вводит версионирование: `version.properties` и `CHANGELOG.md` в корне репозитория (ADR-0006).
 F-002 (в проектировании) вводит PostgreSQL, первую доменную логику и аутентификацию: контексты `legal`, `mail`,
 `account`, `audit` и общий пакет `shared` (ADR-0007…ADR-0012, [architecture.md F-002](../features/F-002-registration-login/architecture.md)).
+С F-002/T04 контракт HTTP API публикуется файлом OpenAPI `docs/api/openapi.yaml`, сверяемым с кодом при сборке (ADR-0013).
 
 ## Стек (зафиксирован ADR; изменения — только новым ADR)
 | Область | Решение | ADR |
@@ -35,6 +36,7 @@ F-002 (в проектировании) вводит PostgreSQL, первую д
 | Почта | SMTP (`spring-boot-starter-mail`), порт `EmailSender` → `Either`; `app.mail.mode: stub \| smtp`; отправка синхронно после коммита; ссылки от `app.web.base-url` | [ADR-0011](./adr/ADR-0011-email-smtp-stub.md) | F-002/T03 |
 | Аудит | таблица `security_audit_event`, запись вне бизнес-транзакции (fail-open), хранение 1 год, очистка `@Scheduled` | [ADR-0012](./adr/ADR-0012-security-audit-log.md) | F-002/T07 |
 | Время | бин `java.time.Clock` (UTC); бизнес-зона `Europe/Moscow`; в тестах — `MutableClock` | architecture.md F-002 | F-002/T02 |
+| Спецификация API | OpenAPI 3.1 code-first: springdoc-openapi 3.2.0 генерирует спецификацию из контроллеров/DTO; закоммиченный файл `docs/api/openapi.yaml` (для frontend, берётся из `main`); `OpenApiSpecificationTest` роняет `build` при расхождении, регенерация — `./gradlew updateOpenApiSpec`; actuator в спецификацию не входит; `/v3/api-docs` и Swagger UI выключены по умолчанию, включены в профиле `local` | [ADR-0013](./adr/ADR-0013-openapi-spec-code-first.md) | F-002/T04 |
 
 Ещё **не решено** (решается ADR в первой фиче, где понадобится — не раньше):
 - MockK (пока фейки портов), property-based-тесты (`kotest-property`), отчёты о покрытии.
@@ -62,6 +64,8 @@ F-002 (в проектировании) вводит PostgreSQL, первую д
   только application → application (`account` → `legal`, `mail`, `audit`).
 - API — префикс `/api/v1`; публичные пути перечислены в `SecurityConfiguration` (architecture.md F-002), всё остальное
   требует входа.
+- Спецификация API — `docs/api/openapi.yaml` (генерируется springdoc, руками не редактируется, ADR-0013); OpenAPI-аннотации —
+  только в слое `api` и `shared.api` (`OpenApiConfiguration`, схемы `ProblemDetail`/`ValidationProblemDetail`/`FieldError`).
 - Тесты зеркалируют пакеты main в `src/test/kotlin`.
 
 ## Слои
@@ -82,6 +86,7 @@ api (controllers, DTO, mapping)
 | `java -jar build/libs/auto-statistic-<версия>.jar` | запуск собранного исполняемого jar (версия — из `version.properties`) |
 | `./gradlew bootRun` | запуск приложения (порт 8080; переопределение: `--args='--server.port=9090'` или `SERVER_PORT`) |
 | `docker compose up -d` + `./gradlew bootRun --args='--spring.profiles.active=local'` | локальный запуск с PostgreSQL из `compose.yaml` (с F-002/T01; без профиля нужны `DB_*` и прочие переменные окружения) |
+| `./gradlew updateOpenApiSpec` | регенерация `docs/api/openapi.yaml` из кода (с F-002/T04; нужен Docker); при расхождении файла с кодом `build` падает и подсказывает эту команду (ADR-0013) |
 | `./gradlew ktlintFormat` | автоисправление стиля |
 | `./gradlew ktlintCheck detekt` | только проверки качества |
 
@@ -100,3 +105,4 @@ api (controllers, DTO, mapping)
 | [ADR-0010](./adr/ADR-0010-password-hashing-argon2id.md) | Пароли — Argon2id через `DelegatingPasswordEncoder`, локальный список распространённых паролей | Accepted |
 | [ADR-0011](./adr/ADR-0011-email-smtp-stub.md) | Письма — SMTP, режимы `stub`/`smtp`, синхронная отправка после коммита | Accepted |
 | [ADR-0012](./adr/ADR-0012-security-audit-log.md) | Журнал аудита — таблица PostgreSQL, запись fail-open, хранение 1 год | Accepted |
+| [ADR-0013](./adr/ADR-0013-openapi-spec-code-first.md) | Спецификация API — OpenAPI 3.1 code-first (springdoc), закоммиченный `docs/api/openapi.yaml`, проверка в сборке | Accepted |
