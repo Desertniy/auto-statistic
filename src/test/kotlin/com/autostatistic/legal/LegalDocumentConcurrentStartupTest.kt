@@ -24,8 +24,10 @@ class LegalDocumentConcurrentStartupTest :
 
         test("two instances starting at the same time both start and publish each version exactly once") {
             // given: оба процесса загрузили JVM и ждут сигнала, чтобы стартовать Spring одновременно
-            val instances = List(2) { SeparateJvmApp.launch(container, V2_CONFIG) }
+            // Список заполняется внутри try: если второй launch бросит, первый процесс всё равно будет закрыт.
+            val instances = mutableListOf<SeparateJvmApp>()
             try {
+                repeat(2) { instances += SeparateJvmApp.launch(container, V2_CONFIG) }
                 instances.forEach { instance -> instance.awaitReady(1.minutes) shouldBe true }
 
                 // when

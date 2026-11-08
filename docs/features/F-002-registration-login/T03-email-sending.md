@@ -2,7 +2,7 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | IN_TESTING                       |
+| Статус      | DONE                             |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | tech                             |
 | Зависит от  | F-002/T02                        |
@@ -20,21 +20,21 @@
 конфигурацией (Допущение).
 
 ## Критерии приёмки
-- [ ] AC-1: Given конфигурация, When просмотрены её параметры, Then адрес и имя отправителя, базовый адрес
+- [x] AC-1: Given конфигурация, When просмотрены её параметры, Then адрес и имя отправителя, базовый адрес
   веб-интерфейса для ссылок и параметры почтового сервиса задаются через окружение. Секреты почтового сервиса
   в репозитории отсутствуют.
-- [ ] AC-2: Given включён режим заглушки (по умолчанию в локальной разработке и тестах), When приложение отправляет
+- [x] AC-2: Given включён режим заглушки (по умолчанию в локальной разработке и тестах), When приложение отправляет
   письмо, Then письмо не уходит наружу, а сохраняется в заглушке: получатель, тема, текст. Тесты могут прочитать
   последнее письмо для адреса.
-- [ ] AC-3: Given режим заглушки, When письмо отправлено, Then в лог пишется только факт отправки (получатель, тип
+- [x] AC-3: Given режим заглушки, When письмо отправлено, Then в лог пишется только факт отправки (получатель, тип
   письма), без содержимого и без ссылок с токенами (NFR-SEC-3).
-- [ ] AC-4: Given почтовый сервис недоступен, When приложение отправляет письмо, Then ошибка записывается в лог,
+- [x] AC-4: Given почтовый сервис недоступен, When приложение отправляет письмо, Then ошибка записывается в лог,
   а пользовательская операция, вызвавшая письмо, не падает с внутренней ошибкой (Допущение). Пользователь может
   запросить письмо повторно там, где это предусмотрено.
-- [ ] AC-5: Given эксплуатационный режим без настроенного адреса отправителя или адреса веб-интерфейса, When
+- [x] AC-5: Given эксплуатационный режим без настроенного адреса отправителя или адреса веб-интерфейса, When
   приложение запускается, Then старт завершается понятной ошибкой конфигурации. Молча отправлять письма с пустыми
   параметрами нельзя.
-- [ ] AC-6: Given любое письмо, When оно сформировано, Then оно на русском языке, а ссылки в нём построены
+- [x] AC-6: Given любое письмо, When оно сформировано, Then оно на русском языке, а ссылки в нём построены
   от настроенного адреса веб-интерфейса.
 
 ## Открытые вопросы
@@ -305,9 +305,44 @@
 ## Тестирование
 | Кейс | Проверяет AC | Тип (auto/manual) | Результат |
 |------|--------------|-------------------|-----------|
+| В `application*.yaml` из main нет `spring.mail.host/username/password`; в основном нет `from-address`/`base-url` (`MailConfigurationSecretsTest`) | AC-1 | auto | PASSED |
+| Отправитель, имя, базовый URL и SMTP host/port/username/password берутся из переменных окружения с именами из README (`APP_*`, `SPRING_MAIL_*`, relaxed-привязка `SystemEnvironmentPropertySource`) (`MailEnvironmentConfigurationTest`) | AC-1 | auto | PASSED |
+| Режим smtp, собранный из `spring.mail.*`/`app.mail.*`, доставляет письмо на настроенный сервер: конверт, `From` с кириллическим именем, ссылка от `base-url` с путём (`SmtpEmailSenderDeliveryTest`, `FakeSmtpServer`) | AC-1, AC-6 | auto | PASSED |
+| `git grep` секретов SMTP по репозиторию — только имена переменных в README и комментарии | AC-1 | manual | PASSED |
+| Профиль test: `EmailSender` — заглушка, `JavaMailSender` нет; письмо читается `CapturedEmails.lastFor` (`MailStubProfileTest`) | AC-2 | auto | PASSED |
+| `lastFor`/`allFor`, разные получатели, поиск по нормализованному адресу; `allFor` — снимок (`StubEmailSenderTest`) | AC-2 | auto | PASSED |
+| 8 потоков × 200 писем 4 получателям — ни одно письмо не потеряно (`StubEmailSenderTest`) | AC-2 | auto | PASSED |
+| `APP_MAIL_MODE=stub` при заданном `SPRING_MAIL_HOST` — единственный `EmailSender` = заглушка; `STUB`/`SMTP` без учёта регистра; неизвестный режим `mock` — старт падает с `app.mail.mode` (`MailEnvironmentConfigurationTest`) | AC-2, AC-5 | auto | PASSED |
+| Лог заглушки: `kind` и адрес, без темы, тела, ссылки и маркера-токена; `EmailMessage.toString()` без содержимого (`StubEmailSenderTest`) | AC-3 | auto | PASSED |
+| Закрытый порт SMTP ⇒ `Left(EmailDeliveryFailed)` без исключения, ERROR без токена и темы (`SmtpEmailSenderTest`) | AC-4 | auto | PASSED |
+| Сервер отклоняет получателя (550 с маркером в тексте) ⇒ `Left`, в логе нет ни токена, ни темы, ни текста ответа сервера (`SmtpEmailSenderDeliveryTest`) | AC-3, AC-4 | auto | PASSED |
+| «Зависший» SMTP (TCP принят, ответа нет) ⇒ `Left` за < 15 с при таймаутах 1 с (`SmtpEmailSenderDeliveryTest`) | AC-4 | auto | PASSED |
+| Мутация: в лог ошибки добавлен `e.message` ⇒ тест «recipient rejected…» краснеет (правка откатана) | AC-3, AC-4 | manual | PASSED |
+| `ApplicationContextRunner`: без/с невалидным/пробельным `from-address`, без/с пустым/относительным/`ftp`/`mailto` `base-url`, без `spring.mail.host` ⇒ ошибка с именем параметра; stub тоже требует `base-url` (`MailConfigurationTest`, `MailEnvironmentConfigurationTest`) | AC-5 | auto | PASSED |
+| Приложение целиком, эксплуатационная конфигурация (без профиля test): без `APP_WEB_BASE_URL` / `APP_MAIL_FROM_ADDRESS` / `SPRING_MAIL_HOST` старт падает, причина с именем переменной — в исключении и логе старта; со всеми параметрами стартует в режиме smtp (`MailProductionStartupTest`) | AC-5 | auto | PASSED |
+| `Content-Type: text/plain; charset=UTF-8`, кириллические тема/тело/имя отправителя без искажений после сериализации и после реальной SMTP-передачи (`SmtpEmailSenderTest`, `SmtpEmailSenderDeliveryTest`) | AC-6 | auto | PASSED |
+| `WebLinks`: base URL со слешем/без, с путём, порт, `HTTPS` в верхнем регистре; строгое кодирование query (`+ = & / пробел`, кириллица), кириллический путь, пустое значение, порядок параметров, `{p1}` в значении не раскрывается, токен 4096 символов (`WebLinksTest`) | AC-6 | auto | PASSED |
+| CR/LF в теме не добавляет заголовков и получателей (`SmtpEmailSenderDeliveryTest`) | AC-6 (риск) | auto | PASSED |
+| Пустой `APP_MAIL_MODE` (`app.mail.mode=`) при остальных параметрах smtp (`MailEnvironmentConfigurationTest`, отключён — замечание З-1) | — | auto | SKIPPED |
 
-- Вердикт: — (DONE / CHANGES_REQUESTED)
+- Прогон: `gradlew.bat clean build` (Docker) — **BUILD SUCCESSFUL**, 192 теста PASSED, 1 SKIPPED (З-1), 0 failed; ktlint и detekt чисты.
+- Добавлено QA: `support/FakeSmtpServer.kt` (минимальный SMTP на loopback: приём, отказ 550, «зависание»);
+  `mail/infrastructure/SmtpEmailSenderDeliveryTest.kt`, `mail/infrastructure/MailEnvironmentConfigurationTest.kt`,
+  `mail/MailProductionStartupTest.kt` (новые); кейсы в `StubEmailSenderTest`, `WebLinksTest`.
+- 2 minor повторного ревью кода исправлены в тестовом коде: `SeparateJvmAppMain` — `readlnOrNull() ?: exitProcess(2)`
+  (EOF без сигнала — приложение не запускается); `LegalDocumentConcurrentStartupTest` — экземпляры создаются внутри `try`.
+- AC-4, часть «пользовательская операция не падает»: в T03 вызывающих операций нет; контракт порта (`Left` вместо исключения
+  при любом `MailException`, включая ошибки сборки письма) подтверждён, поведение операций проверяется в T04/T05.
+- Вердикт: **DONE** — AC-1…AC-6 подтверждены, дефектов, нарушающих AC, нет.
 - Найденные дефекты (шаги, ожидаемо, фактически):
+  - **З-1 (low, замечание к T04, не нарушает AC):** пустой `app.mail.mode` — приложение стартует без `EmailSender`.
+    Шаги: `ApplicationContextRunner` с `MailConfiguration` + `MailSenderAutoConfiguration` и `app.mail.mode=` (эквивалент
+    `APP_MAIL_MODE=`), `app.web.base-url`, `app.mail.from-address`, `spring.mail.host` заданы. Ожидаемо: старт падает понятной
+    ошибкой конфигурации или выбирается умолчание `smtp`. Фактически: старт успешен, бинов `EmailSender` — 0
+    (`AppMailProperties.mode` = `SMTP` по умолчанию, но `@ConditionalOnProperty(havingValue = "smtp", matchIfMissing = true)`
+    не срабатывает на присутствующее пустое значение). В T03 бин никем не используется; с T04 старт упадёт малопонятным
+    `NoSuchBeanDefinitionException`. Предложение: выбирать реализацию по `AppMailProperties.mode` (одним `@Bean`) и включить
+    тест `MailEnvironmentConfigurationTest > mode value > a blank mode does not start the application without an email sender`.
 
 ## Журнал
 | Дата | Агент | Изменение статуса | Комментарий |
@@ -320,3 +355,4 @@
 | 2026-11-08 | tech-lead | IN_REVIEW → CHANGES_REQUESTED | Ревью кода: `clean build` зелёный (169/169), AC-1…AC-6 и отклонения от плана приняты, исправления T02 приняты, сценарий гонки в `LegalDocumentConcurrentStartupTest` не ослаблен; 1 major — тест всё ещё флакает (изолированно 1/4 красный: гонка `LogbackMetrics` → `LoggerContext.addListener`), 3 minor |
 | 2026-11-08 | kotlin-backend-developer | CHANGES_REQUESTED → IN_REVIEW | Круг 1: [major] `LegalDocumentConcurrentStartupTest` — оба экземпляра в отдельных JVM-процессах (`SeparateJvmApp`, одновременный старт по сигналу через stdin), `runConcurrently` удалён; 10/10 изолированных прогонов зелёные; 3 minor исправлены (чтение `src/main/resources`, `shouldBeInstanceOf<String>()`, KDoc `WebLinks`); `gradlew.bat clean build` зелёный (169/169) |
 | 2026-11-08 | tech-lead | IN_REVIEW → IN_TESTING | Повторное ревью кода (круг 1): `clean build` зелёный (169/169), изолированно 10/10 зелёных `LegalDocumentConcurrentStartupTest`, утечек дочерних JVM нет; major закрыт (отдельные JVM-процессы, сценарий не ослаблен), 3 minor исправлены; 2 новых minor (EOF stdin в `SeparateJvmAppMain`, закрытие первого процесса при сбое второго `launch`) |
+| 2026-11-08 | qa-engineer | IN_TESTING → DONE | Тестирование: 18 кейсов (16 auto + 2 manual) + 1 отключённый; AC-1…AC-6 подтверждены; добавлены `FakeSmtpServer`, `SmtpEmailSenderDeliveryTest`, `MailEnvironmentConfigurationTest`, `MailProductionStartupTest`, кейсы в `StubEmailSenderTest`/`WebLinksTest`; 2 minor ревью исправлены в тестах; `clean build` зелёный (192 PASSED, 1 SKIPPED); замечание З-1 (low, пустой `APP_MAIL_MODE`) — к T04 |

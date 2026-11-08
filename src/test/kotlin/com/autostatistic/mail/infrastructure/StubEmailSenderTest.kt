@@ -13,6 +13,8 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class StubEmailSenderTest :
     FunSpec({
@@ -77,6 +79,41 @@ class StubEmailSenderTest :
             captured.text shouldNotContain "confirm-email"
         }
 
+        test("AC-2: captures every email sent concurrently from many threads") {
+            // given: письма отправляются из потоков обработки запросов
+            val stub = StubEmailSender()
+            val recipients = List(4) { address("r$it@example.com") }
+            val pool = Executors.newFixedThreadPool(THREADS)
+
+            // when
+            try {
+                List(THREADS) { thread ->
+                    pool.submit {
+                        repeat(
+                            EMAILS_PER_THREAD,
+                        ) { n -> stub.send(message(recipients[n % recipients.size], subject = "$thread-$n")) }
+                    }
+                }.forEach { it.get(30, TimeUnit.SECONDS) }
+            } finally {
+                pool.shutdownNow()
+            }
+
+            // then: ни одно письмо не потеряно
+            recipients.sumOf { stub.allFor(it).size } shouldBe THREADS * EMAILS_PER_THREAD
+            recipients.forEach { stub.allFor(it).size shouldBe THREADS * EMAILS_PER_THREAD / recipients.size }
+        }
+
+        test("allFor returns a snapshot that is not affected by later emails") {
+            val stub = StubEmailSender()
+            val to = address("snap@example.com")
+            stub.send(message(to, subject = "1"))
+
+            val snapshot = stub.allFor(to)
+            stub.send(message(to, subject = "2"))
+
+            snapshot.map { it.subject } shouldContainExactly listOf("1")
+        }
+
         test("EmailMessage.toString does not reveal subject and body") {
             val text = message(address("a@example.com"), subject = "secret-subject", body = "secret-body").toString()
 
@@ -85,3 +122,6 @@ class StubEmailSenderTest :
             text shouldContain "a@example.com"
         }
     })
+
+private const val THREADS = 8
+private const val EMAILS_PER_THREAD = 200
