@@ -64,6 +64,8 @@ class DatabaseStartupFailureTest :
                     chain.forEach { it.message.orEmpty() shouldNotContain passwordMarker }
                     captured.lines.shouldNotBeEmpty()
                     captured.text shouldNotContain passwordMarker
+                    // DB_* заданы — диагностика незаданных переменных (З-1) не подменяет причину
+                    captured.text shouldNotContain MISSING_SETTINGS_MESSAGE
                 } finally {
                     container.stop()
                 }
@@ -73,35 +75,37 @@ class DatabaseStartupFailureTest :
             .config(timeout = 60.seconds) {
                 // given: «зависший» сервер БД — TCP-соединение принимается (backlog ядра), ответа на протокол нет
                 ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { blackHole ->
+                    val passwordMarker = newPasswordMarker()
                     val startup =
                         CompletableFuture.supplyAsync {
-                            runCatching {
-                                SpringApplication
-                                    .run(
-                                        AutoStatisticApplication::class.java,
-                                        "--server.port=0",
-                                        "--spring.profiles.active=test",
-                                        "--spring.datasource.url=jdbc:postgresql://127.0.0.1:${blackHole.localPort}/x",
-                                        "--spring.datasource.username=x",
-                                        "--spring.datasource.password=x",
-                                    ).close()
+                            measureTimedValue {
+                                start(
+                                    "--spring.profiles.active=test",
+                                    "--spring.datasource.url=jdbc:postgresql://127.0.0.1:${blackHole.localPort}/x",
+                                    "--spring.datasource.username=x",
+                                    "--spring.datasource.password=$passwordMarker",
+                                )
                             }
                         }
 
-                    // when: ждём не дольше разумного предела (Hikari connection-timeout 5 с + запас)
+                    // when: ждём не дольше разумного предела (loginTimeout 5 с + запас)
                     val outcome = runCatching { startup.get(STARTUP_LIMIT_SECONDS, TimeUnit.SECONDS) }
 
                     // then: старт завершился (ошибкой), а не завис в ожидании ответа сервера
                     outcome.exceptionOrNull().shouldBeNull()
+                    val (captured, elapsed) = outcome.getOrNull().shouldNotBeNull()
                     val chain =
-                        outcome
-                            .getOrNull()
-                            .shouldNotBeNull()
+                        captured.result
                             .exceptionOrNull()
                             .shouldNotBeNull()
                             .chain()
                     // ошибка подключения драйвера (loginTimeout), а не посторонний сбой
                     chain.any { it is SQLException || it is FlywayException } shouldBe true
+                    // порядка loginTimeout (5 с), а не «почти лимит теста»
+                    elapsed shouldBeLessThan 15.seconds
+                    // пароль не раскрыт ни в цепочке исключений, ни в логах
+                    chain.forEach { it.message.orEmpty() shouldNotContain passwordMarker }
+                    captured.text shouldNotContain passwordMarker
                 }
             }
 
@@ -124,6 +128,26 @@ class DatabaseStartupFailureTest :
                 captured.text shouldContain "Не заданы параметры подключения к БД"
                 captured.text shouldContain "DB_URL, DB_USERNAME, DB_PASSWORD"
             }
+
+        test("startup with only the password variable missing names just DB_PASSWORD in the diagnostics")
+            .config(timeout = 30.seconds, enabled = System.getenv("DB_PASSWORD") == null) {
+                // given: эксплуатационная конфигурация, URL и пользователь заданы, DB_PASSWORD — нет
+                val captured =
+                    start(
+                        "--spring.profiles.active=default",
+                        "--spring.datasource.url=jdbc:postgresql://127.0.0.1:1/x",
+                        "--spring.datasource.username=x",
+                    )
+
+                // then: старт падает, в описании диагностики — только незаданная переменная
+                captured.result.exceptionOrNull().shouldNotBeNull()
+                val description = captured.text.lines().single { it.contains(MISSING_SETTINGS_MESSAGE) }
+                description shouldContain "переменные окружения DB_PASSWORD "
+                description shouldNotContain "DB_URL"
+                description shouldNotContain "DB_USERNAME"
+            }
     })
+
+private const val MISSING_SETTINGS_MESSAGE = "Не заданы параметры подключения к БД"
 
 private const val STARTUP_LIMIT_SECONDS = 20L

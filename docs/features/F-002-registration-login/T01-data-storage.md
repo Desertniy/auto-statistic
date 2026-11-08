@@ -2,7 +2,7 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | IN_TESTING                       |
+| Статус      | DONE                             |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | tech                             |
 | Зависит от  | F-001 (все задачи)               |
@@ -21,7 +21,7 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
   создаётся автоматически, без ручных скриптов. При повторном запуске она не пересоздаётся и данные не теряются.
 - [x] AC-2: Given запущенное приложение, When запрошена проверка работоспособности, Then в ответе видно, что хранилище
   доступно. Given хранилище недоступно, When запрошена проверка, Then статус «не работает».
-- [ ] AC-3: Given хранилище недоступно при старте, When приложение запускается, Then старт завершается понятной ошибкой
+- [x] AC-3: Given хранилище недоступно при старте, When приложение запускается, Then старт завершается понятной ошибкой
   без зависания и без вывода пароля подключения.
 - [x] AC-4: Given репозиторий, When просмотрены файлы конфигурации, Then параметры подключения (адрес, пользователь,
   пароль) задаются через окружение, а пароли эксплуатационного хранилища в репозитории отсутствуют.
@@ -326,6 +326,32 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
     падает с «password authentication failed». Стоит добавить подсказку (освободить порт или переопределить
     `--spring.datasource.url`/порт в compose).
 
+### Тестирование — круг правок 1
+Прогон: `gradlew.bat clean build` (Docker 27.2.0) — **зелёный: 28/28 тестов**, ktlint + detekt зелёные. Проверено `git diff ecb550f..HEAD`:
+`application.yaml` (`loginTimeout: 5`), `MissingDatabaseSettingsFailureAnalyzer` + `META-INF/spring.factories`, README.
+
+| Кейс | Проверяет AC | Тип (auto/manual) | Результат |
+|------|--------------|-------------------|-----------|
+| **D-1:** старт на «зависшем» сервере БД (TCP принимается, протокол молчит) завершается ошибкой `SQLException`/`FlywayException` за < 15 с (факт ~6,8 с); маркер пароля не попадает ни в цепочку исключений, ни в логи (`DatabaseStartupFailureTest`, тест усилен QA: время старта и отсутствие пароля) | AC-3 | auto (QA) | pass |
+| **D-1, ручная:** jar без профиля на «чёрной дыре» `127.0.0.1:<порт>` (сокет без `accept`) → `FlywaySqlUnableToConnectToDbException` ← `PSQLException` «Истекло время ожидания подключения», exit 1 за 13 с вместе со стартом JVM; пароль в выводе отсутствует | AC-3 | manual | pass |
+| Регрессия AC-3: закрытый порт (`DatabaseUnavailableStartupTest`), неверный пароль (`DatabaseStartupFailureTest`) — быстрая понятная ошибка, пароль не раскрыт | AC-3 | auto | pass |
+| **З-1:** без `DB_*` — в логе `APPLICATION FAILED TO START` с «Не заданы параметры подключения к БД: … DB_URL, DB_USERNAME, DB_PASSWORD», < 20 с (`DatabaseStartupFailureTest`) | AC-3, AC-4 | auto | pass |
+| **З-1:** задан только URL и пользователь — в описании диагностики только `DB_PASSWORD` (`DatabaseStartupFailureTest` / «startup with only the password variable missing…») | AC-3, AC-4 | auto (QA) | pass |
+| **З-1:** при заданных `DB_*`/профиле `test` анализатор молчит и не подменяет причину (неверный пароль — в логе нет «Не заданы параметры…») (`DatabaseStartupFailureTest`) | AC-3 | auto (QA) | pass |
+| Анализатор (unit): все/часть переменных не заданы, значения (пароль) не попадают в отчёт, отсутствующие свойства, все заданы литералами, **плейсхолдеры `${DB_*}` разрешаются из заданных переменных → анализа нет** (`MissingDatabaseSettingsFailureAnalyzerTest`, последний кейс — QA) | AC-3, AC-4 | auto | pass |
+| **З-1, ручная:** jar без профиля и без `DB_*` → `APPLICATION FAILED TO START`, Description со списком `DB_URL, DB_USERNAME, DB_PASSWORD`, Action с подсказкой | AC-3, AC-4 | manual | pass |
+| **З-2:** README — блок «Порт 5432 занят?»: симптом, диагностика `netstat`/`lsof`, два обхода; раздел эксплуатации описывает `connectTimeout`/`loginTimeout`/`connection-timeout` и сообщение без `DB_*` | AC-6 | manual | pass |
+| Регрессия AC-1 (`DatabaseMigrationTest`), AC-2 (`DatabaseHealthTest`, `HealthEndpointTest`, `DatabaseHealthDownTest`), AC-4 (`DatasourceConfigurationTest`, `ProductionDatasourceConfigurationTest`), AC-5 (`TestDatabaseEnvironmentTest`, `AutoStatisticApplicationTest`, тесты F-001) | AC-1, AC-2, AC-4, AC-5 | auto | pass |
+
+Добавлено QA в круге 1: `DatabaseStartupFailureTest` — «зависший» сервер: замер времени и отсутствие маркера пароля
+в исключениях/логах; неверный пароль: анализатор не подменяет причину; новый тест «startup with only the password variable
+missing names just DB_PASSWORD in the diagnostics»; `MissingDatabaseSettingsFailureAnalyzerTest` — разрешение плейсхолдеров
+из заданных переменных. Production-код не менялся.
+
+- Вердикт: **DONE** — D-1 исправлен, З-1 и З-2 учтены, AC-1…AC-6 подтверждены, дефектов нет.
+- Замечания (не дефекты): minor ревью кода круга 1 по анализатору (широкий охват при `HIGHEST_PRECEDENCE`, `runCatching`,
+  видимость `missingDatabaseVariables`) QA подтверждает как техдолг; поведение покрыто тестами, учесть попутно в T02+.
+
 ## Журнал
 | Дата | Агент | Изменение статуса | Комментарий |
 |------|-------|-------------------|-------------|
@@ -338,3 +364,4 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
 | 2026-11-08 | qa-engineer | IN_TESTING → CHANGES_REQUESTED | 18 кейсов (14 auto, 4 manual), +7 автотестов QA (`DatabaseStartupFailureTest`, `ProductionDatasourceConfigurationTest`, `TestDatabaseEnvironmentTest`); minor ревью в тестовом коде исправлены; `gradlew.bat clean build`: 21/22, красный тест воспроизводит D-1 [major] — старт зависает на сервере БД, принимающем TCP без ответа (нет `loginTimeout`); 2 minor-замечания (З-1, З-2) |
 | 2026-11-08 | kotlin-backend-developer | CHANGES_REQUESTED → IN_REVIEW | Круг 1: D-1 — драйверный `loginTimeout: 5` (умолчание pgjdbc 0 перекрывало login timeout Hikari), `socketTimeout` не задан (обрывал бы длинные запросы); З-1 — `MissingDatabaseSettingsFailureAnalyzer` с именами незаданных `DB_*`; З-2 — README про занятый порт 5432; `gradlew.bat clean build` зелёный (26/26) |
 | 2026-11-08 | tech-lead | IN_REVIEW → IN_TESTING | Ревью кода, круг 1: `gradlew.bat clean build` зелёный (26/26); D-1 (`loginTimeout: 5`, без `socketTimeout`) принято; отклонение `MissingDatabaseSettingsFailureAnalyzer` + `spring.factories` (З-1) принято; README (З-2) и тесты QA — ок; 0 blocker, 0 major, 3 minor (анализатор: широкий охват при `HIGHEST_PRECEDENCE`, `runCatching`, видимость `missingDatabaseVariables`) |
+| 2026-11-08 | qa-engineer | IN_TESTING → DONE | Круг 1: D-1 подтверждён исправленным (старт на «зависшем» сервере падает за ~6,8 с, пароль не раскрыт), З-1/З-2 учтены; 10 кейсов (7 auto, 3 manual), +1 новый и 3 усиленных автотеста QA; `gradlew.bat clean build` зелёный (28/28); дефектов нет |

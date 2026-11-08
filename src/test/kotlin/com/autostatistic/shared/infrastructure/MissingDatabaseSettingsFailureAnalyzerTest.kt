@@ -70,4 +70,20 @@ class MissingDatabaseSettingsFailureAnalyzerTest :
             // when / then: ошибка не про параметры подключения — отдаём её другим анализаторам
             MissingDatabaseSettingsFailureAnalyzer(env).analyze(failure).shouldBeNull()
         }
+
+        test("does not analyse failures when DB placeholders resolve from the environment variables") {
+            // given: как в эксплуатации — свойства ссылаются на DB_*, а переменные заданы
+            val env =
+                environment(
+                    "spring.datasource.url" to "\${DB_URL}",
+                    "spring.datasource.username" to "\${DB_USERNAME}",
+                    "spring.datasource.password" to "\${DB_PASSWORD}",
+                    "DB_URL" to "jdbc:postgresql://db:5432/app",
+                    "DB_USERNAME" to "app",
+                    "DB_PASSWORD" to "secret",
+                )
+
+            // when / then
+            MissingDatabaseSettingsFailureAnalyzer(env).analyze(failure).shouldBeNull()
+        }
     })
