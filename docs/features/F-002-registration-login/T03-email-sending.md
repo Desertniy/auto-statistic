@@ -2,12 +2,12 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | IN_REVIEW                        |
+| Статус      | CHANGES_REQUESTED                |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | tech                             |
 | Зависит от  | F-002/T02                        |
 | Оценка      | S                                |
-| Круг правок | 0                                |
+| Круг правок | 1                                |
 
 <!-- ============ product-manager ============ -->
 ## Описание
@@ -204,8 +204,49 @@
 
 <!-- ============ tech-lead ============ -->
 ## Ревью кода
-- Вердикт: — (IN_TESTING / CHANGES_REQUESTED)
-- Замечания (`[blocker]` / `[major]` / `[minor]`, файл:строка):
+- Вердикт: **CHANGES_REQUESTED** (0 blocker, 1 major, 3 minor)
+- Проверено: `git diff main...F-002/T03` (1 коммит `a33866d`, всё по задаче закоммичено, `version.properties`/`CHANGELOG.md`
+  не тронуты); `gradlew.bat clean build` — зелёный, 169/169, ktlint и detekt чисты. Дополнительно: изолированный запуск
+  `gradlew.bat test --tests "com.autostatistic.legal.LegalDocumentConcurrentStartupTest"` — 4 прогона, 1 красный (см. major).
+- AC-1…AC-6 реализованы и покрыты тестами; слои соблюдены (`shared.domain.EmailAddress` без Spring, порт в `mail.application`,
+  реализации и конфигурация в `infrastructure`), `!!` нет, изменяемое состояние только в заглушке с причиной, ловится только
+  `MailException`, в логах нет темы/тела/`e.message`. Минорные замечания ревью плана учтены.
+- Заявленные отклонения — **приняты**:
+  - `WebProperties.validatedBaseUrl` (не-null) при `baseUrl: URI?` для привязки — убирает разыменование nullable в `WebLinks`;
+  - `AppMailProperties.sender: EmailAddress?` и `SmtpEmailSender(mailSender, from, fromName)` — адрес разбирается один раз
+    smart-конструктором, отправитель не зависит от всего `props`;
+  - query через URI-переменные + `encode().buildAndExpand` — правильный способ строгого кодирования (`encode()` на шаблоне
+    не трогает `+`/`=`/`&` в значениях); точное ожидаемое значение зафиксировано в `WebLinksTest`;
+  - `EmailMessage.toString()` без темы/тела — правильная защита NFR-SEC-3, покрыта тестом;
+  - `ProductionMailSettings.args` в тестах эксплуатационного профиля T01 — необходимо, иначе старт падал бы на новых
+    обязательных параметрах, а не на проверяемой БД; проверяемые сценарии T01 не изменились.
+- Попутные исправления T02 — **приняты**: WARN с нейтральным текстом в `LegalDocumentSynchronizer` (тест проверяет уровень,
+  текст и отсутствие старого сообщения); `MissingDatabaseSettingsFailureAnalyzer` по SQLState `08*`/`28*` — корректно
+  отсекает сбой миграции (`42601`) и `SQLException` без SQLState, неразрешённые `${DB_*}` по-прежнему ловятся по бину
+  `dataSource`; тесты на `08001`/`08006`/`28P01`/`28000`/`42601`/без SQLState есть.
+- `AppRunner.runConcurrently` без `LoggingApplicationListener`: проверяемый сценарий **не ослаблен** — слушатель отвечает
+  только за инициализацию логирования, гонка Flyway-миграций и публикации версий двумя контекстами на одной пустой БД
+  осталась прежней, проверки теста не менялись. Но стабилизация неполная (major ниже).
+- Замечания:
+  - [major] `src/test/kotlin/com/autostatistic/support/AppRunner.kt:26` — `LegalDocumentConcurrentStartupTest` по-прежнему
+    флакает: изолированный запуск упал 1 раз из 4 на другой гонке за общий Logback `LoggerContext` —
+    `BeanCreationException: logbackMetrics` ← `ArrayIndexOutOfBoundsException` в `LoggerContext.addListener`
+    (`LogbackMetricsAutoConfiguration` из двух контекстов одновременно добавляет слушателя в не-потокобезопасный список).
+    Отключение `LoggingApplicationListener` закрывает только одну из гонок за общее для JVM состояние логирования; в полной
+    сборке тест прошёл, потому что логирование уже было инициализировано предыдущими спецификациями и тайминги другие.
+    → Убрать из одновременного старта всё, что делит статическое состояние Logback: как минимум исключить
+    `LogbackMetricsAutoConfiguration` в `runConcurrently` (`--spring.autoconfigure.exclude=…`) и обновить KDoc с причиной;
+    надёжнее — запускать второй экземпляр отдельным JVM-процессом. Подтвердить стабильность серией изолированных прогонов
+    (не менее 10 подряд, `test --rerun --tests …LegalDocumentConcurrentStartupTest`) и указать результат в «Реализации».
+  - [minor] `src/test/kotlin/com/autostatistic/mail/infrastructure/MailConfigurationSecretsTest.kt:16` — отбор main-ресурсов
+    по `"/main/"` в URL завязан на раскладку Gradle (`build/resources/main`); в IDE с другим output-каталогом
+    `single { … }` упадёт. → Отбирать по отсутствию в `build/resources/test` / сравнением с `classpath:` ресурсами теста
+    или читать файлы напрямую из `src/main/resources`.
+  - [minor] `src/test/kotlin/com/autostatistic/mail/infrastructure/SmtpEmailSenderTest.kt:104` — `(parsed.content as String)`
+    → `parsed.content.shouldBeInstanceOf<String>()` (понятное сообщение вместо `ClassCastException`).
+  - [minor] `src/main/kotlin/com/autostatistic/shared/infrastructure/WebLinks.kt:21` — `path` идёт в шаблон URI, поэтому
+    `{…}` в пути будут восприняты как переменные (`buildAndExpand` упадёт или подставит значение). Пути — константы кода,
+    риск низкий. → Отметить в KDoc «путь — литерал без `{}`» или передавать путь тоже URI-переменной/сегментами.
 
 <!-- ============ qa-engineer ============ -->
 ## Тестирование
@@ -223,3 +264,4 @@
 | 2026-11-08 | tech-lead | PLAN_REVIEW → READY | Ревью плана: READY, 4 minor (AppMailProperties, WebProperties в shared, MessagingException вне catch) |
 | 2026-11-08 | kotlin-backend-developer | READY → IN_PROGRESS | Ветка F-002/T03 от main (1.0.6, T01 и T02 слиты) |
 | 2026-11-08 | kotlin-backend-developer | IN_PROGRESS → IN_REVIEW | EmailAddress, порт EmailSender, StubEmailSender/SmtpEmailSender, AppMailProperties, WebProperties/WebLinks в shared, проверка конфигурации при старте; 4 minor ревью плана учтены; закрыты 2 low-замечания T02 (WARN при проигранной вставке, SQLState 08*/28* в анализаторе); стабилизирован LegalDocumentConcurrentStartupTest; `gradlew.bat clean build` зелёный (169/169) |
+| 2026-11-08 | tech-lead | IN_REVIEW → CHANGES_REQUESTED | Ревью кода: `clean build` зелёный (169/169), AC-1…AC-6 и отклонения от плана приняты, исправления T02 приняты, сценарий гонки в `LegalDocumentConcurrentStartupTest` не ослаблен; 1 major — тест всё ещё флакает (изолированно 1/4 красный: гонка `LogbackMetrics` → `LoggerContext.addListener`), 3 minor |
