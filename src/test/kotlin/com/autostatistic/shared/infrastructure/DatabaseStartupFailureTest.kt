@@ -3,6 +3,7 @@ package com.autostatistic.shared.infrastructure
 import com.autostatistic.AutoStatisticApplication
 import com.autostatistic.support.LogCapture
 import com.autostatistic.support.PostgresContainers
+import com.autostatistic.support.ProductionMailSettings
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.comparables.shouldBeLessThan
@@ -114,7 +115,13 @@ class DatabaseStartupFailureTest :
                 // given: эксплуатационная конфигурация (без профиля test), DB_* не заданы — умолчаний нет (AC-4)
 
                 // when
-                val (captured, elapsed) = measureTimedValue { start("--spring.profiles.active=default") }
+                val (captured, elapsed) =
+                    measureTimedValue {
+                        start(
+                            "--spring.profiles.active=default",
+                            *ProductionMailSettings.args,
+                        )
+                    }
 
                 // then: старт падает сразу, на конфигурации DataSource (не подключается к «чему-то по умолчанию»)
                 val chain =
@@ -135,6 +142,7 @@ class DatabaseStartupFailureTest :
                 val captured =
                     start(
                         "--spring.profiles.active=default",
+                        *ProductionMailSettings.args,
                         "--spring.datasource.url=jdbc:postgresql://127.0.0.1:1/x",
                         "--spring.datasource.username=x",
                     )

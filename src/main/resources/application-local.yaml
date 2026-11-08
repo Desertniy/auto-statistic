@@ -4,3 +4,8 @@ spring:
     url: jdbc:postgresql://localhost:5432/auto_statistic
     username: auto_statistic
     password: auto_statistic
+app:
+  mail:
+    mode: stub # письма не уходят наружу, в лог — только факт отправки (Mailpit для режима smtp — см. README)
+  web:
+    base-url: http://localhost:3000

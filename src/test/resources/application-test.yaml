@@ -4,3 +4,8 @@ spring:
     url: jdbc:tc:postgresql:18-alpine:///auto_statistic?TC_DAEMON=true
     username: test
     password: test
+app:
+  mail:
+    mode: stub
+  web:
+    base-url: http://localhost:3000

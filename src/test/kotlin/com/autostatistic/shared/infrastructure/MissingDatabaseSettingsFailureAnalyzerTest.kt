@@ -114,18 +114,55 @@ class MissingDatabaseSettingsFailureAnalyzerTest :
                 MissingDatabaseSettingsFailureAnalyzer(unresolved).analyze(unrelated).shouldBeNull()
             }
 
-            test("analyses a connection failure (SQLException in the cause chain)") {
+            test("analyses a connection failure (SQLException with SQLState 08001 in the cause chain)") {
                 // given: URL задан, пароль — нет; подключение не удалось
                 val connectionFailure =
-                    BeanCreationException("flywayInitializer", "boom", RuntimeException(SQLException("refused")))
+                    BeanCreationException(
+                        "flywayInitializer",
+                        "boom",
+                        RuntimeException(SQLException("refused", "08001")),
+                    )
 
                 // when / then
                 MissingDatabaseSettingsFailureAnalyzer(unresolved).analyze(connectionFailure).shouldNotBeNull()
             }
 
-            test("recognises DataSource failures by bean name or SQLException anywhere in the chain") {
+            test("analyses an authentication failure (SQLState 28P01)") {
+                val authFailure =
+                    BeanCreationException(
+                        "flywayInitializer",
+                        "boom",
+                        SQLException("password authentication failed", "28P01"),
+                    )
+
+                MissingDatabaseSettingsFailureAnalyzer(unresolved).analyze(authFailure).shouldNotBeNull()
+            }
+
+            test("does not replace an unrelated SQL failure (SQLState 42601) even when DB_PASSWORD is missing") {
+                // given: сервер пускает без пароля (trust), но при старте падает миграция Flyway с синтаксической ошибкой
+                val onlyPasswordMissing =
+                    environment(
+                        "spring.datasource.url" to "jdbc:postgresql://db:5432/app",
+                        "spring.datasource.username" to "app",
+                        "spring.datasource.password" to "\${DB_PASSWORD}",
+                    )
+                val migrationFailure =
+                    BeanCreationException(
+                        "flywayInitializer",
+                        "Migration V002 failed",
+                        RuntimeException(SQLException("syntax error at or near \"CREAT\"", "42601")),
+                    )
+
+                // when / then: исходная ошибка миграции остаётся другим анализаторам
+                MissingDatabaseSettingsFailureAnalyzer(onlyPasswordMissing).analyze(migrationFailure).shouldBeNull()
+            }
+
+            test("recognises DataSource failures by bean name or connection SQLState anywhere in the chain") {
                 MissingDatabaseSettingsFailureAnalyzer.isDataSourceFailure(RuntimeException(failure)).shouldBeTrue()
-                MissingDatabaseSettingsFailureAnalyzer.isDataSourceFailure(SQLException("x")).shouldBeTrue()
+                MissingDatabaseSettingsFailureAnalyzer.isDataSourceFailure(SQLException("x", "08006")).shouldBeTrue()
+                MissingDatabaseSettingsFailureAnalyzer.isDataSourceFailure(SQLException("x", "28000")).shouldBeTrue()
+                MissingDatabaseSettingsFailureAnalyzer.isDataSourceFailure(SQLException("x", "42601")).shouldBeFalse()
+                MissingDatabaseSettingsFailureAnalyzer.isDataSourceFailure(SQLException("x")).shouldBeFalse()
                 MissingDatabaseSettingsFailureAnalyzer.isDataSourceFailure(IllegalStateException("x")).shouldBeFalse()
             }
         }

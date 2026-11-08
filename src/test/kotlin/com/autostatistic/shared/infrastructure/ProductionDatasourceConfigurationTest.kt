@@ -2,6 +2,7 @@ package com.autostatistic.shared.infrastructure
 
 import com.autostatistic.AutoStatisticApplication
 import com.autostatistic.support.PostgresContainers
+import com.autostatistic.support.ProductionMailSettings
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
@@ -27,6 +28,7 @@ class ProductionDatasourceConfigurationTest :
                             AutoStatisticApplication::class.java,
                             "--spring.profiles.active=default",
                             "--server.port=0",
+                            *ProductionMailSettings.args,
                             "--DB_URL=${container.jdbcUrl}",
                             "--DB_USERNAME=${container.username}",
                             "--DB_PASSWORD=${container.password}",
