@@ -2,7 +2,7 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | IN_REVIEW                        |
+| Статус      | IN_TESTING                       |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | feature                          |
 | Зависит от  | F-002/T01                        |
@@ -202,8 +202,52 @@
 
 <!-- ============ tech-lead ============ -->
 ## Ревью кода
-- Вердикт: — (IN_TESTING / CHANGES_REQUESTED)
-- Замечания (`[blocker]` / `[major]` / `[minor]`, файл:строка):
+- Вердикт: **IN_TESTING** (круг 0; 0 blocker, 0 major, 4 minor)
+- Проверено: `git diff main...F-002/T02` (1 коммит `2615143`, всё по задаче закоммичено), `gradlew.bat clean build` —
+  зелёный, 79 тестов PASSED, ktlint/detekt чисты. AC-1…AC-5 реализованы и покрыты тестами: `LegalDocumentApiTest`
+  (AC-1/4/5, ProblemDetail целиком с `instance`), `LegalDocumentVersioningTest` (AC-2/3 на собственном контейнере, `LogCapture`),
+  триггер — `JdbcLegalDocumentRepositoryTest`. Слои соблюдены (domain — только Arrow и `shared.domain`), `!!` нет, `when`
+  исчерпывающие без `else`, SQL только с именованными параметрами, время через `Clock`, московская дата, ошибки API через
+  `ApiProblems`, версии в каталоге. `version.properties`/`CHANGELOG.md` не тронуты. Все 5 minor ревью плана учтены.
+- Оценка заявленных отклонений:
+  - `planSync(stored, List<LegalDocumentDefinition>)` — **принято**: `InvalidDefinition(index, …)` и повтор id действительно
+    определяются только до разбора; функция осталась чистой, сырой тип живёт в domain без Spring. Нужна синхронизация
+    architecture.md (см. minor 4).
+  - `LegalDocumentError.NotFound(id: String)` — **принято**: синтаксически неверный id тоже `NotFound`, value class для него
+    построить нельзя; наружу id не отдаётся.
+  - Триггер `BEFORE TRUNCATE` и `CHECK` формата id — **принято**: закрывают реальную дыру строчного триггера и согласованы
+    с форматом колонки в architecture.md; оверинжиниринга нет.
+  - Проверка текущих версий через доменную `currentOf` по `findAll()` — **принято**: один запрос при старте, результат тот же,
+    логика «текущей» версии в одном месте (domain), SQL-аналог (`findCurrent`) покрыт интеграционным тестом.
+  - `ON CONFLICT DO NOTHING` без цели — **принято** как обоснованное отступление (прямо задано планом, прокомментировано
+    в коде; прочие ограничения — `CHECK`, `NOT NULL` — по-прежнему дают исключение). Замечание к сообщению в логе — minor 1.
+  - `@DateTimeFormat(iso = DATE)` для `effective-from` — **принято**: безвредно, делает формат явным.
+  - `@ConfigurationPropertiesScan` — **принято**.
+- Техдолг T01 (`MissingDatabaseSettingsFailureAnalyzer`): условие стало узким в главном — анализ требует **одновременно**
+  сбоя DataSource/подключения **и** неразрешённой `DB_*`; посторонние сбои старта (тест с `legalDocumentStartupSync`)
+  больше не подменяются; `runCatching` заменён точным `catch`; фикстура приведена к реальной цепочке. Остаточная ширина
+  `SQLException` — minor 2.
+- Замечания:
+  - [minor] `src/main/kotlin/com/autostatistic/legal/application/LegalDocumentSynchronizer.kt:33-35` — при `insertIfAbsent == false`
+    пишется INFO «was published concurrently by another instance», но из-за `ON CONFLICT` без цели `false` означает и занятую
+    соседом пару `(type, effective_from)` **другой** версией — тогда сообщение ложное, а версия оператора молча не опубликована
+    (последовательно это был бы `DuplicateEffectiveDate`, ERROR). → Писать WARN с нейтральным текстом: «Legal document version
+    '<id>' not inserted: id or (type, effective-from) already taken (concurrent start?)»; либо после `false` перечитать
+    `findById(id)` и при отсутствии/несовпадении логировать ERROR как `DuplicateEffectiveDate`.
+  - [minor] `src/main/kotlin/com/autostatistic/shared/infrastructure/MissingDatabaseSettingsFailureAnalyzer.kt:61` — любой
+    `SQLException` в цепочке: если не задан только `DB_PASSWORD`, а сервер пускает без пароля (trust/peer), посторонняя ошибка SQL
+    при старте (сбой миграции Flyway, ошибка синхронизации документов) будет подменена сообщением «не задан DB_PASSWORD».
+    Сценарий узкий, поэтому не major. → Ограничить SQLState классами подключения/аутентификации:
+    `it is SQLException && (it.sqlState?.startsWith("08") == true || it.sqlState?.startsWith("28") == true)` (PostgreSQL:
+    `08001` — нет соединения, `28P01` — неверный пароль) и добавить тест «SQLException с SQLState `42601` не анализируется».
+  - [minor] `LegalDocumentQueries` (`src/main/kotlin/com/autostatistic/legal/application/LegalDocumentQueries.kt:26-27`) не имеет
+    unit-теста: московская дата в `current()` проверена только у синхронизатора, API-тесты используют даты в прошлом. →
+    Добавить `LegalDocumentQueriesTest` с фейковым портом и `Clock.fixed` на 21:30 UTC накануне даты вступления (QA может
+    закрыть в рамках тестирования).
+  - [minor] → architect: `architecture.md`, «Доменная модель → legal.domain» — сигнатура `planSync(stored, configured: List<LegalDocument>)`
+    и `NotFound(id)` расходятся с принятой реализацией (`List<LegalDocumentDefinition>`, `NotFound(id: String)`), не описаны
+    триггер `BEFORE TRUNCATE` и `CHECK` формата id. → Обновить architecture.md при следующем касании фичи (T04 опирается на
+    `LegalDocumentQueries`, контракт которого не менялся, — не блокирует).
 
 <!-- ============ qa-engineer ============ -->
 ## Тестирование
@@ -221,3 +265,4 @@
 | 2026-11-08 | tech-lead | PLAN_REVIEW → READY | Ревью плана: READY, 5 minor (оценка → M, конфликты внутри конфигурации, нечитаемый text-location, instance) |
 | 2026-11-08 | kotlin-backend-developer | READY → IN_PROGRESS | Ветка F-002/T02 от main (1.0.5, T01 слита) |
 | 2026-11-08 | kotlin-backend-developer | IN_PROGRESS → IN_REVIEW | V002 + триггер неизменяемости, синхронизация app.legal.documents при старте, публичный API, Arrow/ApiProblems/Clock; 5 minor ревью плана учтены; техдолг T01 по MissingDatabaseSettingsFailureAnalyzer; `gradlew.bat clean build` зелёный (79/79) |
+| 2026-11-08 | tech-lead | IN_REVIEW → IN_TESTING | Ревью кода: `gradlew.bat clean build` зелёный (79/79), AC-1…AC-5 покрыты; 7 отклонений от плана приняты; техдолг T01 принят; 0 blocker, 0 major, 4 minor (лог при конфликте вставки, SQLState в анализаторе, тест LegalDocumentQueries, синхронизация architecture.md) |
