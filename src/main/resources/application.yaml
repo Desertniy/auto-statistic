@@ -20,3 +20,18 @@ management:
   endpoint.health:
     show-components: always
     show-details: never
+app:
+  legal:
+    # Версии политики и согласия (F-002/T02). Опубликованная версия неизменяема: новый текст — новая запись с новым id.
+    # Оператор добавляет версии своим файлом (--spring.config.additional-location), повторяя в нём весь список (README).
+    documents:
+      - id: privacy-policy-stub-1
+        type: PRIVACY_POLICY
+        effective-from: 2026-01-01
+        stub: true
+        text-location: classpath:legal/privacy-policy-stub-1.md
+      - id: personal-data-consent-stub-1
+        type: PERSONAL_DATA_CONSENT
+        effective-from: 2026-01-01
+        stub: true
+        text-location: classpath:legal/personal-data-consent-stub-1.md

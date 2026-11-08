@@ -31,6 +31,7 @@ dependencies {
     implementation(libs.flyway.database.postgresql)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.kotlin.reflect)
+    implementation(libs.arrow.core)
     runtimeOnly(libs.postgresql)
 
     testImplementation(platform(libs.kotest.bom))
@@ -42,6 +43,7 @@ dependencies {
     testImplementation(libs.kotest.runner.junit6)
     testImplementation(libs.kotest.assertions.core)
     testImplementation(libs.kotest.extensions.spring)
+    testImplementation(libs.kotest.assertions.arrow)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

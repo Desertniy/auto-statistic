@@ -2,11 +2,11 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | READY                            |
+| Статус      | IN_REVIEW                        |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | feature                          |
 | Зависит от  | F-002/T01                        |
-| Оценка      | S                                |
+| Оценка      | M                                |
 | Круг правок | 0                                |
 
 <!-- ============ product-manager ============ -->
@@ -133,10 +133,72 @@
 
 <!-- ============ kotlin-backend-developer ============ -->
 ## Реализация
-- **Изменённые файлы:** ...
-- **Что сделано:** ...
-- **Тесты:** какие добавлены, как запустить
-- **Отклонения от плана:** (и почему)
+- **Изменённые файлы:**
+  - сборка: `gradle/libs.versions.toml` (`arrow = "2.2.2.1"`, `arrow-core`, `kotest-assertions-arrow`), `build.gradle.kts`;
+  - shared: `shared/domain/BusinessTime.kt`, `shared/api/ApiProblems.kt`, `shared/infrastructure/ClockConfiguration.kt`,
+    `shared/infrastructure/MissingDatabaseSettingsFailureAnalyzer.kt` (техдолг T01);
+  - legal: `legal/domain/LegalDocument.kt` (`LegalDocumentType`, `LegalDocumentVersionId`, `InvalidVersionId`, `LegalDocument`,
+    `LegalDocumentError`, `currentOf`), `legal/domain/SyncPlan.kt` (`LegalDocumentDefinition`, `LegalDocumentField`, `SyncConflict`,
+    `SyncPlan`, `planSync`), `legal/application/{LegalDocumentRepository, LegalDocumentQueries, LegalDocumentSynchronizer}.kt`,
+    `legal/infrastructure/{LegalDocumentsProperties, LegalDocumentStartupSync, JdbcLegalDocumentRepository}.kt`,
+    `legal/api/LegalDocumentController.kt`;
+  - `AutoStatisticApplication.kt` (`@ConfigurationPropertiesScan`), `application.yaml` (`app.legal.documents`),
+    `src/main/resources/legal/{privacy-policy-stub-1, personal-data-consent-stub-1}.md`,
+    `db/migration/V002__legal_document_version.sql`;
+  - `README.md` — раздел «Документы политики и согласия»; `feature.md` — статус T02.
+- **Что сделано:**
+  - Таблица `legal_document_version` (PK `id` + `CHECK` формата id, `CHECK` типа и непустого текста,
+    `UNIQUE (type, effective_from)`), триггер `legal_document_version_immutable` (`BEFORE UPDATE OR DELETE`, `RAISE EXCEPTION`).
+  - Синхронизация при старте (`SmartInitializingSingleton`): определения из `app.legal.documents` (текст из `text-location`,
+    UTF-8) → `planSync` → `insertIfAbsent` (`ON CONFLICT DO NOTHING`) → ERROR в лог по каждому конфликту (старт не падает) →
+    проверка текущей версии обоих типов на московскую дату (`IllegalStateException` — старт падает).
+  - Публичный API `GET /api/v1/legal-documents/current` и `GET /api/v1/legal-documents/{versionId}`;
+    `404 legal-document-not-found` через `ApiProblems` (и для несуществующего, и для синтаксически неверного id; `instance`
+    проставляет Spring MVC).
+  - Minor ревью плана:
+    - оценка → M;
+    - конфликты внутри конфигурации: повтор `id` ⇒ `InvalidDefinition` (берётся первое определение, повторы отклоняются, в т.ч.
+      идентичные); две новые версии с одной парой `(type, effectiveFrom)` ⇒ вторая `DuplicateEffectiveDate`; оба случая в `PlanSyncTest`;
+    - нечитаемый `text-location` ⇒ старт падает: `IllegalStateException("Cannot read text of legal document version '<id>' from
+      text-location <ресурс>: …")`, описано в README, покрыто `LegalDocumentVersioningTest`;
+    - `LegalDocumentQueries.current()` — `checkNotNull(repository.findCurrent(...)) { "No current … version" }`, без `!!`;
+    - `LegalDocumentApiTest` проверяет ProblemDetail целиком, включая `instance` = путь запроса и `Content-Type: application/problem+json`.
+  - Техдолг ревью кода T01 (`MissingDatabaseSettingsFailureAnalyzer`):
+    - срабатывает только при сбое DataSource: в цепочке причин есть `BeanCreationException` бина `dataSource` (нет/неверный URL)
+      **или** `SQLException` (подключение не удалось — сценарий «задан URL, не задан `DB_PASSWORD`», где бин `dataSource` создаётся
+      и падает Flyway при подключении). Посторонние ошибки старта не подменяются; обход цепочки ограничен 64 уровнями;
+    - вместо `runCatching` — `catch (IllegalArgumentException)` (так `getProperty` сообщает о неразрешимом плейсхолдере);
+    - `missingDatabaseVariables` (и новый `isDataSourceFailure`) — `internal`.
+- **Тесты** (`gradlew.bat clean build` — зелёный, 79 тестов, 0 пропущено/упало; ktlint и detekt чисты; нужен Docker):
+  - unit: `legal/domain/LegalDocumentVersionIdTest` (допустимые/недопустимые id, граница 64/65 символов),
+    `legal/domain/PlanSyncTest` (12 кейсов: вставка, пропуск совпадающих, insert-only, изменение опубликованной — по одному и всем
+    полям, занятая дата в БД и внутри конфигурации, разные типы на одну дату, неверный id, пустой текст, повтор id),
+    `legal/domain/CurrentOfTest` (будущая не текущая, из двух прошедших — поздняя, «сегодня» включительно, другой тип),
+    `legal/application/LegalDocumentSynchronizerTest` (in-memory порт: публикация с `Instant` из `Clock`, конфликт не роняет,
+    московская дата, нет текущей версии ⇒ `IllegalStateException`);
+    `MissingDatabaseSettingsFailureAnalyzerTest` — фикстура приведена к реальной цепочке (`BeanCreationException("dataSource")`),
+    +3 кейса (посторонний сбой не анализируется, `SQLException` в цепочке анализируется, распознавание сбоя DataSource).
+  - интеграционные: `legal/api/LegalDocumentApiTest` (общий контейнер; AC-1, AC-4, AC-5), `legal/LegalDocumentVersioningTest`
+    (собственный контейнер, `AppRunner`: умолчания → AC-2 `v2.yaml` → AC-3 `changed.yaml` + `LogCapture`; нечитаемый
+    `text-location` ⇒ ошибка старта), `legal/infrastructure/JdbcLegalDocumentRepositoryTest` (собственный контейнер через
+    `DedicatedPostgresConfiguration`: вставка/повтор, занятая дата, `findCurrent`, `UPDATE`/`DELETE`/`TRUNCATE` ⇒ исключение).
+    Ресурсы: `src/test/resources/legal-versioning/{v2, changed, missing-text}.yaml` и тексты к ним.
+  - Запуск: `gradlew.bat clean build` (или `gradlew.bat test --tests "com.autostatistic.legal.*"`).
+- **Отклонения от плана:**
+  - `planSync(stored, configured: List<LegalDocumentDefinition>)` — вместо `configured: List<LegalDocument>` из architecture.md:
+    разбор id и проверка текста перенесены в `planSync`, иначе `InvalidDefinition(index, reason)` и повтор id нельзя определить
+    в одной чистой функции. `LegalDocumentDefinition` (сырой id, тип, дата, текст, stub) — в `legal.domain`, синхронизатор
+    принимает её же, как в плане.
+  - `LegalDocumentError.NotFound(id: String)` — сырой id, т.к. синтаксически неверный id тоже даёт `NotFound`.
+  - Проверка текущих версий в синхронизаторе — доменной `currentOf` по `findAll()` после вставки (а не `findCurrent`), чтобы
+    `currentOf` была использована в приложении; результат тот же.
+  - Сверх плана: триггер `legal_document_version_no_truncate` (`BEFORE TRUNCATE`, тот же `RAISE EXCEPTION`) — строчный триггер
+    не защищает от `TRUNCATE`; `CHECK` формата id в БД (architecture.md указывает формат колонки `id`).
+  - `ON CONFLICT DO NOTHING` без цели конфликта (как в плане): и PK, и `UNIQUE (type, effective_from)` при одновременном старте
+    двух экземпляров означают «версию уже опубликовал сосед»; отступление от умолчания conventions прокомментировано в репозитории.
+  - `effectiveFrom` в `LegalDocumentsProperties` — с `@DateTimeFormat(iso = DATE)` для однозначного разбора даты из YAML.
+  - `@ConfigurationPropertiesScan` на `AutoStatisticApplication` вместо точечного `@EnableConfigurationProperties` — для
+    всех будущих `*Properties` (T03, T04, T07).
 
 <!-- ============ tech-lead ============ -->
 ## Ревью кода
@@ -157,3 +219,5 @@
 | 2026-10-24 | product-manager | — → DRAFT | Задача создана при декомпозиции MVP (PRD, раздел 12) |
 | 2026-11-08 | architect | DRAFT → PLAN_REVIEW | Технический план: legal_document_version (V002, неизменяемость триггером), синхронизация из app.legal.documents при старте (insert-only), публичный API, Arrow (ADR-0008) |
 | 2026-11-08 | tech-lead | PLAN_REVIEW → READY | Ревью плана: READY, 5 minor (оценка → M, конфликты внутри конфигурации, нечитаемый text-location, instance) |
+| 2026-11-08 | kotlin-backend-developer | READY → IN_PROGRESS | Ветка F-002/T02 от main (1.0.5, T01 слита) |
+| 2026-11-08 | kotlin-backend-developer | IN_PROGRESS → IN_REVIEW | V002 + триггер неизменяемости, синхронизация app.legal.documents при старте, публичный API, Arrow/ApiProblems/Clock; 5 minor ревью плана учтены; техдолг T01 по MissingDatabaseSettingsFailureAnalyzer; `gradlew.bat clean build` зелёный (79/79) |

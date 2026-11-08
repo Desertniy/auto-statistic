@@ -5,6 +5,8 @@ kotest = "6.2.6"
 ktlint = "1.8.0"
 ktlint-gradle = "14.2.0"
 detekt = "2.0.0-alpha.3"
+# Не новее: 2.2.2.1 собрана против kotlin-stdlib 2.3.20, более новые тянут stdlib 2.4.x (ADR-0008).
+arrow = "2.2.2.1"
 
 [libraries]
 spring-boot-starter-webmvc = { module = "org.springframework.boot:spring-boot-starter-webmvc" }
@@ -15,6 +17,7 @@ flyway-database-postgresql = { module = "org.flywaydb:flyway-database-postgresql
 postgresql = { module = "org.postgresql:postgresql" }
 jackson-module-kotlin = { module = "tools.jackson.module:jackson-module-kotlin" }
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect" }
+arrow-core = { module = "io.arrow-kt:arrow-core", version.ref = "arrow" }
 spring-boot-starter-webmvc-test = { module = "org.springframework.boot:spring-boot-starter-webmvc-test" }
 spring-boot-starter-actuator-test = { module = "org.springframework.boot:spring-boot-starter-actuator-test" }
 spring-boot-resttestclient = { module = "org.springframework.boot:spring-boot-resttestclient" }
@@ -25,6 +28,7 @@ kotest-bom = { module = "io.kotest:kotest-bom", version.ref = "kotest" }
 kotest-runner-junit6 = { module = "io.kotest:kotest-runner-junit6" }
 kotest-assertions-core = { module = "io.kotest:kotest-assertions-core" }
 kotest-extensions-spring = { module = "io.kotest:kotest-extensions-spring" }
+kotest-assertions-arrow = { module = "io.kotest:kotest-assertions-arrow" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

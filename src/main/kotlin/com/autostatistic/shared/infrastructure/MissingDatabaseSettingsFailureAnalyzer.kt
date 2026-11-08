@@ -1,15 +1,19 @@
 package com.autostatistic.shared.infrastructure
 
+import org.springframework.beans.factory.BeanCreationException
 import org.springframework.boot.diagnostics.FailureAnalysis
 import org.springframework.boot.diagnostics.FailureAnalyzer
 import org.springframework.core.Ordered
 import org.springframework.core.env.Environment
+import java.sql.SQLException
 
 /**
  * Понятная диагностика старта без параметров подключения к БД (эксплуатационная конфигурация без умолчаний, ADR-0007).
  *
- * Если `spring.datasource.url/username/password` остались неразрешёнными плейсхолдерами `${DB_*}`, любая ошибка старта
- * сопровождается списком незаданных переменных окружения вместо малопонятного `'url' must start with "jdbc"`.
+ * Если `spring.datasource.url/username/password` остались неразрешёнными плейсхолдерами `${DB_*}` и старт упал на
+ * DataSource (не создался бин `dataSource` или не удалось подключиться — `SQLException` в цепочке причин), отчёт
+ * содержит список незаданных переменных окружения вместо малопонятного `'url' must start with "jdbc"`. Посторонние
+ * ошибки старта не подменяются — их разбирают другие анализаторы.
  * Значения свойств в отчёт не попадают (только имена переменных) — пароль не раскрывается.
  *
  * Регистрируется в `META-INF/spring.factories` (не бин); [Environment] передаёт Spring Boot.
@@ -19,16 +23,29 @@ class MissingDatabaseSettingsFailureAnalyzer(
 ) : FailureAnalyzer,
     Ordered {
     override fun analyze(failure: Throwable): FailureAnalysis? =
-        missingDatabaseVariables(::resolvedProperty)
-            .takeIf { it.isNotEmpty() }
+        failure
+            .takeIf(::isDataSourceFailure)
+            ?.let { missingDatabaseVariables(::resolvedProperty) }
+            ?.takeIf { it.isNotEmpty() }
             ?.let { analysisFor(it, failure) }
 
     override fun getOrder(): Int = Ordered.HIGHEST_PRECEDENCE
 
-    // Неразрешимый плейсхолдер `getProperty` сообщает исключением — для анализа это то же, что «не задано».
-    private fun resolvedProperty(name: String): String? = runCatching { environment.getProperty(name) }.getOrNull()
+    // Неразрешимый плейсхолдер `getProperty` сообщает IllegalArgumentException (PlaceholderResolutionException) —
+    // для анализа это то же, что «не задано».
+    private fun resolvedProperty(name: String): String? =
+        try {
+            environment.getProperty(name)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
 
     companion object {
+        private const val DATA_SOURCE_BEAN = "dataSource"
+
+        /** Ограничение глубины обхода цепочки причин (защита от циклических `cause`). */
+        private const val MAX_CAUSE_DEPTH = 64
+
         /** Свойство подключения → переменная окружения, из которой оно берётся в `application.yaml`. */
         private val DATABASE_VARIABLES =
             listOf(
@@ -37,8 +54,14 @@ class MissingDatabaseSettingsFailureAnalyzer(
                 "spring.datasource.password" to "DB_PASSWORD",
             )
 
+        /** Сбой создания бина `dataSource` или подключения к БД где-либо в цепочке причин. */
+        internal fun isDataSourceFailure(failure: Throwable): Boolean =
+            generateSequence(failure) { it.cause }
+                .take(MAX_CAUSE_DEPTH)
+                .any { (it is BeanCreationException && it.beanName == DATA_SOURCE_BEAN) || it is SQLException }
+
         /** Переменные, чьи свойства не заданы или остались неразрешённым плейсхолдером. */
-        fun missingDatabaseVariables(property: (String) -> String?): List<String> =
+        internal fun missingDatabaseVariables(property: (String) -> String?): List<String> =
             DATABASE_VARIABLES
                 .filter { (name, _) -> property(name).isUnresolved() }
                 .map { (_, variable) -> variable }

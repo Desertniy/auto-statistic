@@ -1,0 +1,19 @@
+# LegalDocumentVersioningTest, AC-3: оператор пытается изменить текст опубликованной версии, сохранив её id.
+app:
+  legal:
+    documents:
+      - id: privacy-policy-stub-1
+        type: PRIVACY_POLICY
+        effective-from: 2026-01-01
+        stub: true
+        text-location: classpath:legal-versioning/privacy-policy-stub-1-changed.md
+      - id: personal-data-consent-stub-1
+        type: PERSONAL_DATA_CONSENT
+        effective-from: 2026-01-01
+        stub: true
+        text-location: classpath:legal/personal-data-consent-stub-1.md
+      - id: privacy-policy-2
+        type: PRIVACY_POLICY
+        effective-from: 2026-06-01
+        stub: false
+        text-location: classpath:legal-versioning/privacy-policy-2.md
