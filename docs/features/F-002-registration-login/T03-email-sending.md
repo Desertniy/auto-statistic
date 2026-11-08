@@ -2,7 +2,7 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | CHANGES_REQUESTED                |
+| Статус      | IN_REVIEW                        |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | tech                             |
 | Зависит от  | F-002/T02                        |
@@ -200,7 +200,37 @@
     поднабора спецификаций): два одновременных `SpringApplication.run` в одной JVM гоняются за общий Logback при
     переинициализации логирования (`Unable to find Spring Environment in logger context`) — гонка теста, не кода приложения.
     Добавлен `AppRunner.runConcurrently` (без `LoggingApplicationListener`), тест переведён на него; проверяемый сценарий
-    (гонка миграций и публикации версий) не изменился.
+    (гонка миграций и публикации версий) не изменился. *(Круг 1: заменено запуском в отдельных JVM-процессах, см. ниже.)*
+- **Круг правок 1 (ревью кода):**
+  - **[major] `LegalDocumentConcurrentStartupTest` нестабилен** — выбран надёжный вариант: оба экземпляра запускаются
+    **отдельными JVM-процессами** (`support/SeparateJvmApp.kt` + точка входа `support/SeparateJvmAppMain.kt`), а не двумя
+    `SpringApplication.run` в одной JVM. Обоснование: исключение `LogbackMetricsAutoConfiguration` закрыло бы только вторую
+    из найденных гонок за статическое состояние JVM (Logback `LoggerContext`; дальше могли бы всплыть другие — JMX,
+    `URL.setURLStreamHandlerFactory` Tomcat и т. п.), и каждый раз тест ослаблялся бы отключением частей приложения.
+    Отдельные процессы — как в эксплуатации — делят только БД, приложение стартует полностью, без исключений
+    автоконфигураций и слушателей. Механика: процесс берёт JDK и classpath тестов (`java.home`, `java.class.path`;
+    classpath через `@argfile` — лимит командной строки Windows), аргументы те же, что у `AppRunner.run` (профиль `test`,
+    БД контейнера, `v2.yaml`). Каждый процесс печатает маркер готовности и ждёт строку в stdin; тест дожидается готовности
+    обоих и даёт сигнал одновременно — Spring стартует синхронно (в пробном прогоне оба процесса прошли валидацию Flyway
+    с разницей 6 мс, один применил миграции под блокировкой Flyway, второй их увидел). Проверки прежние: оба экземпляра
+    стартовали (код выхода 0 + маркер `STARTED`, при ошибке — хвост вывода процесса в сообщении), каждая версия опубликована
+    ровно один раз (запрос к БД контейнера через `JdbcClient`). `AppRunner.runConcurrently` (без `LoggingApplicationListener`)
+    удалён; `AppRunner.arguments` стал публичным для переиспользования.
+    **Стабильность:** 10 изолированных прогонов подряд
+    `gradlew.bat test --tests "com.autostatistic.legal.LegalDocumentConcurrentStartupTest" --rerun` — 10/10 зелёных
+    на итоговом коде, 14–21 с на прогон; серия на промежуточной версии (до дочитывания вывода процесса после выхода) — тоже 10/10.
+    Ограничение (как и у прежнего варианта в одной JVM): точное перекрытие вставок версий не гарантируется — в пробном прогоне
+    второй экземпляр уже застал опубликованные версии; ветка проигранной вставки детерминированно покрыта
+    `LegalDocumentSynchronizerTest`.
+  - [minor] `MailConfigurationSecretsTest` — конфигурации читаются из `src/main/resources` (файлы `application*.yaml`), а не
+    отбором classpath по `"/main/"`: не зависит от output-каталога Gradle/IDE (рабочий каталог тестов — корень проекта).
+  - [minor] `SmtpEmailSenderTest` — `parsed.content.shouldBeInstanceOf<String>()` вместо `as String`.
+  - [minor] `WebLinks` — в KDoc: `path` — литерал из кода без `{`/`}` (попадает в шаблон URI), данные пользователя и токены —
+    только через `query`. Передачу пути URI-переменной не делал: пути — константы кода, KDoc достаточно (вариант ревьюера).
+  - Файлы круга 1: `support/SeparateJvmApp.kt`, `support/SeparateJvmAppMain.kt` (новые); `support/AppRunner.kt`,
+    `legal/LegalDocumentConcurrentStartupTest.kt`, `mail/infrastructure/{MailConfigurationSecretsTest, SmtpEmailSenderTest}.kt`,
+    `shared/infrastructure/WebLinks.kt` (KDoc).
+  - `gradlew.bat clean build` (Docker) — зелёный: 169 тестов PASSED, 0 failed; ktlint и detekt чисты.
 
 <!-- ============ tech-lead ============ -->
 ## Ревью кода
@@ -265,3 +295,4 @@
 | 2026-11-08 | kotlin-backend-developer | READY → IN_PROGRESS | Ветка F-002/T03 от main (1.0.6, T01 и T02 слиты) |
 | 2026-11-08 | kotlin-backend-developer | IN_PROGRESS → IN_REVIEW | EmailAddress, порт EmailSender, StubEmailSender/SmtpEmailSender, AppMailProperties, WebProperties/WebLinks в shared, проверка конфигурации при старте; 4 minor ревью плана учтены; закрыты 2 low-замечания T02 (WARN при проигранной вставке, SQLState 08*/28* в анализаторе); стабилизирован LegalDocumentConcurrentStartupTest; `gradlew.bat clean build` зелёный (169/169) |
 | 2026-11-08 | tech-lead | IN_REVIEW → CHANGES_REQUESTED | Ревью кода: `clean build` зелёный (169/169), AC-1…AC-6 и отклонения от плана приняты, исправления T02 приняты, сценарий гонки в `LegalDocumentConcurrentStartupTest` не ослаблен; 1 major — тест всё ещё флакает (изолированно 1/4 красный: гонка `LogbackMetrics` → `LoggerContext.addListener`), 3 minor |
+| 2026-11-08 | kotlin-backend-developer | CHANGES_REQUESTED → IN_REVIEW | Круг 1: [major] `LegalDocumentConcurrentStartupTest` — оба экземпляра в отдельных JVM-процессах (`SeparateJvmApp`, одновременный старт по сигналу через stdin), `runConcurrently` удалён; 10/10 изолированных прогонов зелёные; 3 minor исправлены (чтение `src/main/resources`, `shouldBeInstanceOf<String>()`, KDoc `WebLinks`); `gradlew.bat clean build` зелёный (169/169) |

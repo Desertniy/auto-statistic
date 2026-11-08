@@ -5,15 +5,19 @@ import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import org.springframework.boot.env.YamlPropertySourceLoader
-import org.springframework.core.io.support.PathMatchingResourcePatternResolver
+import org.springframework.core.io.FileSystemResource
+import java.io.File
 
 // AC-1: параметры почты и ссылок задаются окружением, секретов почтового сервиса в репозитории нет.
 class MailConfigurationSecretsTest :
     FunSpec({
+        // Исходники main-ресурсов, а не classpath: не зависит от output-каталога сборки (Gradle или IDE).
+        // Рабочий каталог тестов — корень проекта (Gradle и IntelliJ по умолчанию).
         val mainConfigs =
-            PathMatchingResourcePatternResolver()
-                .getResources("classpath*:application*.yaml")
-                .filter { it.url.toString().contains("/main/") }
+            File("src/main/resources")
+                .listFiles { file -> file.name.startsWith("application") && file.name.endsWith(".yaml") }
+                .orEmpty()
+                .map(::FileSystemResource)
 
         fun propertiesOf(name: String): (String) -> Any? {
             val resource = mainConfigs.single { it.filename == name }

@@ -101,7 +101,7 @@ class SmtpEmailSenderTest :
 
                 // then
                 parsed.subject shouldBe message.subject
-                (parsed.content as String).trimEnd() shouldBe message.body
+                parsed.content.shouldBeInstanceOf<String>().trimEnd() shouldBe message.body
                 String(raw, Charsets.US_ASCII) shouldContain "=?UTF-8?"
             }
         }
