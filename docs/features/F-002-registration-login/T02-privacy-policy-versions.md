@@ -2,7 +2,7 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | IN_TESTING                       |
+| Статус      | DONE                             |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | feature                          |
 | Зависит от  | F-002/T01                        |
@@ -19,17 +19,17 @@
 и админки для этого в MVP нет.
 
 ## Критерии приёмки
-- [ ] AC-1: Given приложение без настроенных текстов, When запрошены текущие версии документов без входа, Then
+- [x] AC-1: Given приложение без настроенных текстов, When запрошены текущие версии документов без входа, Then
   возвращаются оба документа: тип (политика / согласие), идентификатор версии, дата вступления в силу, текст-заглушка
   и признак «заглушка».
-- [ ] AC-2: Given оператор добавил новую версию политики через конфигурацию и перезапустил приложение, When
+- [x] AC-2: Given оператор добавил новую версию политики через конфигурацию и перезапустил приложение, When
   запрошены текущие версии, Then политика возвращается в новой версии, а предыдущая версия сохранена и доступна
   по идентификатору.
-- [ ] AC-3: Given опубликованная версия, When оператор пытается изменить её текст, сохранив тот же идентификатор,
+- [x] AC-3: Given опубликованная версия, When оператор пытается изменить её текст, сохранив тот же идентификатор,
   Then изменение не применяется и в лог пишется понятная ошибка. Опубликованная версия неизменяема (Допущение),
   потому что на неё ссылаются согласия пользователей.
-- [ ] AC-4: Given запрос версии по несуществующему идентификатору, When он отправлен, Then ответ «не найдено».
-- [ ] AC-5: Given документы, When запрошены без аутентификации, Then они доступны: это публичная информация (FR-SES-3).
+- [x] AC-4: Given запрос версии по несуществующему идентификатору, When он отправлен, Then ответ «не найдено».
+- [x] AC-5: Given документы, When запрошены без аутентификации, Then они доступны: это публичная информация (FR-SES-3).
 
 ## Открытые вопросы
 - (нет) Реальные тексты — PRD O3, отложено пользователем.
@@ -253,9 +253,62 @@
 ## Тестирование
 | Кейс | Проверяет AC | Тип (auto/manual) | Результат |
 |------|--------------|-------------------|-----------|
+| `current` без входа: оба типа, все поля, `stub = true`, текст-заглушка (`LegalDocumentApiTest`) | AC-1, AC-5 | auto | PASSED |
+| Версия по id: JSON целиком (`type`, `versionId`, `effectiveFrom` ISO, точный текст файла, `stub`), `Content-Type: application/json` (**QA**) | AC-1 | auto | PASSED |
+| Первый запуск на пустой БД — публикуются умолчания (`LegalDocumentVersioningTest`) | AC-1 | auto | PASSED |
+| Оператор добавил `privacy-policy-2` и перезапустил: текущая — новая, прежняя доступна по id с тем же текстом (`LegalDocumentVersioningTest`) | AC-2 | auto | PASSED |
+| Версия с будущей датой публикуется, но не становится текущей, доступна по id (**QA**, `LegalDocumentVersioningTest`) | AC-2 | auto | PASSED |
+| Московская дата в `current()`: 21:00:00 UTC накануне — уже новая версия; 20:59:59 UTC — ещё прежняя; 23:59:59 МСК дня вступления — новая (**QA**, `LegalDocumentQueriesTest`) | AC-2 | auto | PASSED |
+| `current()` без действующей версии — `IllegalStateException` (инвариант старта) (**QA**, `LegalDocumentQueriesTest`) | AC-2 | auto | PASSED |
+| Синхронизатор: публикация с `Instant` из `Clock`, московская дата, нет текущей версии ⇒ старт падает (`LegalDocumentSynchronizerTest`) | AC-2 | auto | PASSED |
+| `planSync`: вставка, пропуск совпадающих, insert-only, разные типы на одну дату (`PlanSyncTest`) | AC-2 | auto | PASSED |
+| Изменение текста опубликованной версии с тем же id: текст в БД прежний, ERROR с id в логе, приложение отвечает (`LegalDocumentVersioningTest`) | AC-3 | auto | PASSED |
+| Изменение опубликованной версии — уровень ERROR, имя версии и поле (`[stub]`); совпадающая конфигурация — без ERROR и без вставок (**QA**, `LegalDocumentSynchronizerTest`) | AC-3 | auto | PASSED |
+| Новый id на занятую дату того же типа: ERROR, версия не опубликована (unit + интеграционно, `404` по её id) (**QA**) | AC-3 | auto | PASSED |
+| `planSync`: изменение каждого поля, повтор id, неверный id, пустой текст (`PlanSyncTest`) | AC-3 | auto | PASSED |
+| Неизменяемость в БД: прямые `UPDATE`/`DELETE`/`TRUNCATE` отклоняются триггером (`JdbcLegalDocumentRepositoryTest`) | AC-3 | auto | PASSED |
+| Нечитаемый `text-location` ⇒ старт падает, сообщение с id и путём (`LegalDocumentVersioningTest`) | AC-3 | auto | PASSED |
+| Гонка двух экземпляров: вставка проиграна (`insertIfAbsent = false`) — старт не падает, в логе есть id версии оператора (**QA**, `LegalDocumentSynchronizerTest`) | AC-2, AC-3 | auto | PASSED |
+| Два экземпляра стартуют одновременно на пустой БД с одним набором версий: оба запущены, каждая версия ровно один раз (**QA**, `LegalDocumentConcurrentStartupTest`) | AC-2 | auto | PASSED |
+| `404 legal-document-not-found`, ProblemDetail целиком с `instance`: несуществующий id, неверный формат (`LegalDocumentApiTest`) | AC-4 | auto | PASSED |
+| `404`: существующий id в другом регистре, id с суффиксом `.md`, id 65 символов, корректный id максимальной длины 64 (**QA**) | AC-4 | auto | PASSED |
+| `byId`: неверный формат ⇒ `NotFound(raw)` без обращения к хранилищу (`../etc/passwd`, пробел, регистр, 65 символов); неизвестный ⇒ `NotFound` (**QA**, `LegalDocumentQueriesTest`) | AC-4 | auto | PASSED |
+| Формат id: допустимые/недопустимые, граница 64/65 (`LegalDocumentVersionIdTest`) | AC-4 | auto | PASSED |
+| Версия по id без входа (`LegalDocumentApiTest`) | AC-5 | auto | PASSED |
+| `current` с произвольным `Authorization: Bearer …` — `200`, оба документа (**QA**) | AC-5 | auto | PASSED |
 
-- Вердикт: — (DONE / CHANGES_REQUESTED)
-- Найденные дефекты (шаги, ожидаемо, фактически):
+Итого: 23 кейса, все auto (ручных 0: HTTP проверен на реальном сервере — `RANDOM_PORT`/`AppRunner` с настоящим PostgreSQL).
+`gradlew.bat clean build` — зелёный, 101 тест PASSED (было 79; QA добавил 22), ktlint и detekt чисты.
+
+Добавленные QA тесты: `legal/application/LegalDocumentQueriesTest` (новый, закрывает minor 3 ревью кода),
+`legal/LegalDocumentConcurrentStartupTest` (новый, собственный контейнер), дополнения в `LegalDocumentSynchronizerTest`
+(уровень ERROR, гонка вставки), `LegalDocumentApiTest` (AC-4 граничные id, AC-5 с `Authorization`, AC-1 JSON целиком),
+`LegalDocumentVersioningTest` (будущая версия, занятая дата); ресурс `src/test/resources/legal-versioning/future-and-duplicate.yaml`.
+
+Разбор minor-замечаний ревью кода:
+1. Ложный INFO «published concurrently» при `insertIfAbsent = false` — **не дефект по AC**. Сценарий возможен только при
+   одновременном старте экземпляров с **разными** конфигурациями, претендующими на одну пару `(type, effective-from)`
+   (ошибка оператора в гонке). Последовательные запуски (AC-2/AC-3) разбирает `planSync` с ERROR; при следующем
+   перезапуске проигравшая версия будет отклонена с ERROR `DuplicateEffectiveDate`/`ChangedPublishedVersion`, данные
+   и текущие версии корректны (проверено `LegalDocumentSynchronizerTest` «keeps starting when … slot» и
+   `LegalDocumentConcurrentStartupTest`). Остаётся неточным текст/уровень лога — техдолг (WARN с нейтральным текстом, как
+   предложил tech-lead); тест на гонку проверяет только наличие id в логе, поэтому исправление его не сломает.
+2. `MissingDatabaseSettingsFailureAnalyzer` и любой `SQLException` — подтверждено чтением кода (`isDataSourceFailure`
+   не смотрит SQLState): при незаданном только `DB_PASSWORD` и сервере с trust/peer посторонний сбой SQL при старте будет
+   описан как «не задан DB_PASSWORD». К AC T02 не относится (техдолг T01), сценарий узкий; сообщение при этом не ложное
+   (переменная действительно не задана), но скрывает исходную причину. Рекомендация — сузить по SQLState `08*`/`28*`
+   (как в ревью) отдельной правкой; падающий тест не оставлен, т.к. это не критерий приёмки задачи.
+3. Нет unit-теста московской даты в `current()` — **закрыто**: `LegalDocumentQueriesTest` (граница суток Москва/UTC
+   с точностью до секунды).
+
+- Вердикт: **DONE** — AC-1…AC-5 подтверждены автотестами, сборка зелёная.
+- Найденные дефекты (шаги, ожидаемо, фактически): дефектов по критериям приёмки нет. Замечания вне AC (техдолг, low):
+  - [low] Лог при проигранной вставке: шаги — два экземпляра одновременно стартуют с конфигурациями, где у одной и той же
+    даты политики разные id; ожидаемо — WARN/ERROR «версия '<id>' не опубликована: id или (type, effective-from) заняты»;
+    фактически — INFO «was published concurrently by another instance» (версия оператора не опубликована).
+  - [low] `MissingDatabaseSettingsFailureAnalyzer`: шаги — `DB_URL`/`DB_USERNAME` заданы, `DB_PASSWORD` нет, сервер
+    пускает без пароля, при старте падает миграция Flyway (`SQLException`, SQLState `42601`); ожидаемо — исходная ошибка
+    миграции; фактически — отчёт «Не заданы параметры подключения к БД: DB_PASSWORD».
 
 ## Журнал
 | Дата | Агент | Изменение статуса | Комментарий |
@@ -266,3 +319,4 @@
 | 2026-11-08 | kotlin-backend-developer | READY → IN_PROGRESS | Ветка F-002/T02 от main (1.0.5, T01 слита) |
 | 2026-11-08 | kotlin-backend-developer | IN_PROGRESS → IN_REVIEW | V002 + триггер неизменяемости, синхронизация app.legal.documents при старте, публичный API, Arrow/ApiProblems/Clock; 5 minor ревью плана учтены; техдолг T01 по MissingDatabaseSettingsFailureAnalyzer; `gradlew.bat clean build` зелёный (79/79) |
 | 2026-11-08 | tech-lead | IN_REVIEW → IN_TESTING | Ревью кода: `gradlew.bat clean build` зелёный (79/79), AC-1…AC-5 покрыты; 7 отклонений от плана приняты; техдолг T01 принят; 0 blocker, 0 major, 4 minor (лог при конфликте вставки, SQLState в анализаторе, тест LegalDocumentQueries, синхронизация architecture.md) |
+| 2026-11-08 | qa-engineer | IN_TESTING → DONE | 23 кейса (auto), +22 теста (LegalDocumentQueriesTest — московская дата, LegalDocumentConcurrentStartupTest, ERROR-уровень и гонка вставки, граничные id AC-4, Authorization AC-5, будущая версия и занятая дата); `gradlew.bat clean build` зелёный (101/101); дефектов по AC нет, 2 замечания low вне AC (лог при гонке, SQLState в анализаторе) |

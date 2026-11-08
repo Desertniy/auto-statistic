@@ -1,5 +1,9 @@
 package com.autostatistic.legal.application
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.autostatistic.legal.domain.LegalDocument
 import com.autostatistic.legal.domain.LegalDocumentType
 import com.autostatistic.legal.domain.LegalDocumentVersionId
@@ -8,13 +12,16 @@ import com.autostatistic.legal.domain.document
 import com.autostatistic.legal.domain.toDefinition
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.concurrent.atomic.AtomicInteger
 
 class LegalDocumentSynchronizerTest :
     FunSpec({
@@ -63,7 +70,104 @@ class LegalDocumentSynchronizerTest :
 
             error.message shouldContain "No current PRIVACY_POLICY version"
         }
+
+        context("operator diagnostics (AC-3: a clear error in the log)") {
+            test("logs an ERROR naming the version and the changed field when a published version is changed") {
+                val repository = InMemoryLegalDocumentRepository(listOf(policy, consent))
+
+                val events =
+                    capturedSynchronizerLog {
+                        LegalDocumentSynchronizer(repository, clock)
+                            .synchronize(listOf(policy.copy(stub = false), consent).map { it.toDefinition() })
+                    }
+
+                val error = events.single { it.level == Level.ERROR }
+                error.formattedMessage shouldContain "'privacy-policy-stub-1' is already published and immutable"
+                error.formattedMessage shouldContain "[stub]"
+                repository.findAll() shouldContainExactly listOf(policy, consent)
+            }
+
+            test("logs an ERROR and skips a new version whose date is already taken for the type") {
+                val sameDate = document("privacy-policy-other", LegalDocumentType.PRIVACY_POLICY, "2026-01-01")
+                val repository = InMemoryLegalDocumentRepository(listOf(policy, consent))
+
+                val events =
+                    capturedSynchronizerLog {
+                        LegalDocumentSynchronizer(repository, clock)
+                            .synchronize(listOf(policy, consent, sameDate).map { it.toDefinition() })
+                    }
+
+                events.single { it.level == Level.ERROR }.formattedMessage shouldContain
+                    "'privacy-policy-other' ignored: PRIVACY_POLICY already has a version effective from 2026-01-01"
+                repository.findAll() shouldContainExactly listOf(policy, consent)
+            }
+
+            test("logs no ERROR and publishes nothing when the configuration matches the published versions") {
+                val repository = InMemoryLegalDocumentRepository(listOf(policy, consent))
+
+                val events =
+                    capturedSynchronizerLog {
+                        LegalDocumentSynchronizer(repository, clock)
+                            .synchronize(listOf(policy, consent).map { it.toDefinition() })
+                    }
+
+                events.filter { it.level == Level.ERROR }.shouldBeEmpty()
+                repository.published.shouldBeEmpty()
+            }
+        }
+
+        test("keeps starting when a concurrently starting instance has already taken the version slot") {
+            // given: план строится по пустой БД, но к моменту вставки сосед уже опубликовал свои версии
+            val neighbourPolicy = document("privacy-policy-neighbour", LegalDocumentType.PRIVACY_POLICY, "2026-01-01")
+            val repository = RacingLegalDocumentRepository(neighbour = listOf(neighbourPolicy, consent))
+
+            // when: вставка возвращает false (ON CONFLICT DO NOTHING) — старт не падает
+            val events =
+                capturedSynchronizerLog {
+                    LegalDocumentSynchronizer(repository, clock)
+                        .synchronize(listOf(policy, consent).map { it.toDefinition() })
+                }
+
+            // then: текущие версии есть (соседа), о неопубликованной версии оператора есть запись в логе
+            repository.findAll() shouldContainExactly listOf(neighbourPolicy, consent)
+            events.joinToString("\n") { it.formattedMessage } shouldContain "'privacy-policy-stub-1'"
+        }
     })
+
+/** Сообщения логгера синхронизатора (с уровнями), записанные за время блока. */
+private fun capturedSynchronizerLog(block: () -> Unit): List<ILoggingEvent> {
+    val logger = LoggerFactory.getLogger(LegalDocumentSynchronizer::class.java) as Logger
+    val appender = ListAppender<ILoggingEvent>().apply { start() }
+    logger.addAppender(appender)
+    try {
+        block()
+    } finally {
+        logger.detachAppender(appender)
+        appender.stop()
+    }
+    return appender.list.toList()
+}
+
+/** Гонка двух экземпляров: первый `findAll` (план) — пустая БД, далее — версии соседа; вставка всегда проигрывает. */
+private class RacingLegalDocumentRepository(
+    private val neighbour: List<LegalDocument>,
+) : LegalDocumentRepository {
+    private val reads = AtomicInteger()
+
+    override fun findAll(): List<LegalDocument> = if (reads.getAndIncrement() == 0) emptyList() else neighbour
+
+    override fun findById(id: LegalDocumentVersionId): LegalDocument? = neighbour.find { it.id == id }
+
+    override fun findCurrent(
+        type: LegalDocumentType,
+        today: LocalDate,
+    ): LegalDocument? = currentOf(neighbour, type, today)
+
+    override fun insertIfAbsent(
+        document: LegalDocument,
+        publishedAt: Instant,
+    ): Boolean = false
+}
 
 /** In-memory порт: вставка только при свободных id и паре (тип, дата), как `ON CONFLICT DO NOTHING`. */
 private class InMemoryLegalDocumentRepository(

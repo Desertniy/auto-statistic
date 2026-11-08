@@ -67,10 +67,48 @@ class LegalDocumentApiTest(
             body["stub"] shouldBe true
         }
 
+        test("documents stay public when the client sends an arbitrary Authorization header (AC-5)") {
+            // when: токен невалиден — публичный ресурс не должен его проверять
+            val result =
+                client
+                    .get()
+                    .uri("/api/v1/legal-documents/current")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer not-a-real-token")
+                    .exchange()
+                    .returnResult(jsonMap)
+
+            // then
+            result.status.value() shouldBe HttpStatus.OK.value()
+            val documents = result.responseBody.shouldNotBeNull()["documents"].shouldBeInstanceOf<List<*>>()
+            documents.size shouldBe 2
+        }
+
+        test("a version is served as JSON with every field and the effective date in ISO format (AC-1)") {
+            val result = get("/api/v1/legal-documents/privacy-policy-stub-1")
+
+            result.responseHeaders.getFirst(HttpHeaders.CONTENT_TYPE).shouldNotBeNull() shouldContain
+                MediaType.APPLICATION_JSON_VALUE
+            result.responseBody.shouldNotBeNull() shouldContainExactly
+                mapOf(
+                    "type" to "PRIVACY_POLICY",
+                    "versionId" to "privacy-policy-stub-1",
+                    "effectiveFrom" to "2026-01-01",
+                    "text" to
+                        "# Политика конфиденциальности (текст-заглушка)\n\n" +
+                        "Текст-заглушка. Юридический текст политики конфиденциальности " +
+                        "будет опубликован владельцем сервиса.\n",
+                    "stub" to true,
+                )
+        }
+
         context("unknown version id answers 404 legal-document-not-found (AC-4)") {
             withTests(
                 "privacy-policy-404" to "nonexistent id",
                 "Not_A-Valid.ID" to "syntactically invalid id",
+                "PRIVACY-POLICY-STUB-1" to "existing id in another case (ids are case-sensitive)",
+                "privacy-policy-stub-1.md" to "existing id with a suffix",
+                "a" + "b".repeat(64) to "id one character longer than allowed",
+                "a" + "b".repeat(63) to "well-formed id of the maximum length",
             ) { (versionId, _) ->
                 // when
                 val result = get("/api/v1/legal-documents/$versionId")

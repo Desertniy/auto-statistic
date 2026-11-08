@@ -94,4 +94,34 @@ class LegalDocumentVersioningTest :
             messages shouldContain "Cannot read text of legal document version 'privacy-policy-3'"
             messages shouldContain "does-not-exist.md"
         }
+
+        // Не зависит от порядка: privacy-policy-2 есть в списке, конфликт даты определяется и по БД, и внутри конфигурации.
+        test("publishes a future-dated version as non-current and rejects a new id on a taken date with an ERROR") {
+            // when: оператор добавил согласие с датой 2099-01-01 и (по ошибке) вторую политику на 2026-06-01
+            val captured =
+                LogCapture.capture {
+                    AppRunner.run(container, additionalConfig("future-and-duplicate.yaml")).use { app ->
+                        // then: текущие версии не изменились
+                        app.currentVersionIds() shouldContainExactly
+                            listOf("privacy-policy-2", "personal-data-consent-stub-1")
+
+                        // будущая версия опубликована и доступна по id
+                        val future = app.getJson("/api/v1/legal-documents/personal-data-consent-2099")
+                        future["effectiveFrom"] shouldBe "2099-01-01"
+                        future["stub"] shouldBe false
+
+                        // версия на занятую дату не опубликована
+                        RestClient
+                            .create("http://localhost:${app.environment.getRequiredProperty("local.server.port")}")
+                            .get()
+                            .uri("/api/v1/legal-documents/privacy-policy-duplicate-date")
+                            .exchange { _, response -> response.statusCode.value() } shouldBe 404
+                    }
+                }
+            captured.result.getOrThrow()
+            captured.text shouldContain
+                "Legal document version 'privacy-policy-duplicate-date' ignored: " +
+                "PRIVACY_POLICY already has a version " +
+                "effective from 2026-06-01"
+        }
     })
