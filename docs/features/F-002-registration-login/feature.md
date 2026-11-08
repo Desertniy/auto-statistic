@@ -2,7 +2,7 @@
 
 | Поле     | Значение                                   |
 |----------|--------------------------------------------|
-| Статус   | READY                                      |
+| Статус   | IN_PROGRESS                                |
 | Автор    | product-manager                            |
 | Создана  | 2026-10-24                                 |
 | Приоритет| Must                                       |
@@ -94,3 +94,4 @@
 | 2026-11-08 | tech-lead | DESIGN → DESIGN | Ревью плана: T01–T03, T05–T07 READY; T04 NEEDS_REWORK → architect (гонка DuplicateKeyException в транзакции PostgreSQL); conventions.md синхронизирован с ADR-0007…0012. Фича остаётся DESIGN до READY всех задач |
 | 2026-11-08 | architect | DESIGN → DESIGN | T04 NEEDS_REWORK → PLAN_REVIEW: занятый email через `INSERT … ON CONFLICT (email) DO NOTHING` + чтение в той же транзакции (гонка без aborted-транзакции, `existingUserId` всегда известен — таблица аудита T07 не меняется); уточнены ADR-0007 п. 3 и ADR-0010 п. 3, architecture.md (`PasswordPolicy` с `email?`, коды версий, поток регистрации, `mutableClock()`). Декомпозиция не менялась |
 | 2026-11-08 | tech-lead | DESIGN → READY | Повторное ревью плана T04: READY (2 minor на реализацию); все задачи T01–T07 READY; conventions.md «База данных» синхронизирован с ADR-0007 п. 3 (`ON CONFLICT` — основной путь, `DuplicateKeyException` — запасной) |
+| 2026-11-08 | kotlin-backend-developer | READY → IN_PROGRESS | Начата разработка: T01 (ветка F-002/T01) реализована и передана на ревью кода |

@@ -2,7 +2,7 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | READY                            |
+| Статус      | IN_REVIEW                        |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | tech                             |
 | Зависит от  | F-001 (все задачи)               |
@@ -125,10 +125,57 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
 
 <!-- ============ kotlin-backend-developer ============ -->
 ## Реализация
-- **Изменённые файлы:** ...
-- **Что сделано:** ...
-- **Тесты:** какие добавлены, как запустить
-- **Отклонения от плана:** (и почему)
+- **Изменённые файлы:**
+  - сборка: `gradle/libs.versions.toml` (6 библиотек без версий — BOM Boot), `build.gradle.kts` (зависимости,
+    `systemProperty("spring.profiles.active", "test")` в `tasks.test`);
+  - конфигурация: `src/main/resources/application.yaml`, `src/main/resources/application-local.yaml` (новый),
+    `src/test/resources/application-test.yaml` (новый), `compose.yaml` (новый);
+  - миграция: `src/main/resources/db/migration/V001__baseline.sql`;
+  - тестовая инфраструктура `src/test/kotlin/com/autostatistic/support/`: `PostgresContainers.kt`,
+    `DedicatedPostgresConfiguration.kt`, `AppRunner.kt`, `LogCapture.kt`, `TestData.kt`;
+  - тесты `src/test/kotlin/com/autostatistic/shared/infrastructure/`: `DatabaseMigrationTest.kt`, `DatabaseHealthTest.kt`,
+    `DatabaseHealthDownTest.kt`, `DatabaseUnavailableStartupTest.kt`, `DatasourceConfigurationTest.kt`;
+  - изменены тесты F-001: `AutoStatisticApplicationTest.kt`, `HealthEndpointTest.kt`;
+  - документация: `README.md` (новый), статус фичи в `feature.md` и `docs/features/README.md`.
+- **Что сделано:**
+  - PostgreSQL 18 + Flyway + `spring-boot-starter-jdbc` (ADR-0007); подключение только из `DB_URL`/`DB_USERNAME`/`DB_PASSWORD`
+    без умолчаний; Hikari `connection-timeout` 5 с и драйверный `connectTimeout` 5 с; health — компоненты со статусами без
+    деталей (`show-components: always`, `show-details: never`).
+  - `V001__baseline.sql` — комментарий + `SELECT 1;`, таблиц не создаёт.
+  - Профиль `local` (БД из `compose.yaml`: `postgres:18-alpine`, том в `/var/lib/postgresql`, healthcheck `pg_isready`);
+    профиль `test` — общий контейнер `jdbc:tc:postgresql:18-alpine:///auto_statistic?TC_DAEMON=true`.
+  - `support/*` по плану. `LogCapture.capture { … }` возвращает `Captured(result: Result<T>, lines)`: исход блока
+    (в т.ч. исключение) и строки логов (сообщение + текст исключения со стеком).
+  - README: требования (JDK 17, Docker для `build`), локальный запуск, переменные окружения, размещение БД/копий/логов с ПДн
+    в РФ (FR-PD-1), правила изоляции тестовых данных, ссылка на ADR-0007.
+  - Учтены minor ревью плана: (1) README — «запускать тесты через Gradle» либо `-Dspring.profiles.active=test` для IDE;
+    (2) `DatabaseHealthDownTest` останавливает контейнер-бин, повторный `stop()` при закрытии контекста идемпотентен, ошибки
+    не глушатся (прогон зелёный, ошибок закрытия нет); (3) `DatabaseUnavailableStartupTest` берёт закрытый порт через
+    `ServerSocket(0)` → закрыть → номер.
+- **Тесты** (`gradlew.bat clean build`, Docker Desktop 27.2.0 запущен; 15 тестов, 0 упавших, ktlint + detekt зелёные, ~1 мин 20 с):
+  - AC-1 `DatabaseMigrationTest` — собственный контейнер, два запуска `AppRunner`: V001 `success = true`; после перезапуска
+    число строк истории и `installed_on` V001 не изменились, строка-проба на месте.
+  - AC-2 `DatabaseHealthTest` (общий контейнер) — `200`, `components.db.status = UP`, ключа `details` нет ни на одном уровне;
+    `DatabaseHealthDownTest` (собственный контейнер, `@DirtiesContext`) — после остановки БД `503`, `DOWN`, `db = DOWN`, < 15 с.
+  - AC-3 `DatabaseUnavailableStartupTest` — старт падает за < 30 с (Kotest `timeout` + замер), в цепочке
+    `ConnectException`/`SQLException`/`FlywayException`, маркер пароля нет ни в сообщениях цепочки, ни в логах (логи не пусты —
+    защита от «пустого» перехвата). Отдельный прогон спецификации в свежей JVM — зелёный (~8,5 с).
+  - AC-4 `DatasourceConfigurationTest` — в `application.yaml` `spring.datasource.url/username/password` = `${DB_*}`.
+  - AC-5 — все тесты выше работают с PostgreSQL 18 в контейнере без ручной схемы; изоляция описана в README.
+  - AC-6 — `README.md` (проверяется ревью).
+  - F-001: `AutoStatisticApplicationTest` — «context loads with DataSource and Flyway migrations applied»;
+    `PortInUseTest`, `ServerPortOverrideTest` — зелёные (поднимают БД через профиль `test`).
+  - Запуск: `./gradlew build` (Windows: `gradlew.bat build`), нужен запущенный Docker.
+- **Отклонения от плана:**
+  - `spring.datasource.hikari.connection-timeout: 5000` (мс) вместо `5s`: `HikariConfig.connectionTimeout` — `long`,
+    строка с единицей не связывается (`NumberFormatException: "5s"`, контекст не стартует). Значение то же — 5 с.
+  - `HealthEndpointTest` (F-001), тест «health endpoint does not expose component details» проверял **отсутствие**
+    `components`, что противоречит контракту T01 (`show-components: always`). Заменён на «health endpoint exposes component
+    statuses without details»: `details` нет, у каждого компонента только ключ `status`.
+  - `LogCapture` перед подключением аппендера вызывает `LoggingSystem.beforeInitialize()/initialize()` Spring Boot (если
+    логирование уже инициализировано — вызовы ничего не делают). Без этого первая инициализация логирования внутри
+    `SpringApplication.run` сбрасывает Logback (`LoggerContext.reset()`) и отцепляет аппендер — перехват был бы пустым,
+    а проверка «пароля нет в логах» — ложнозелёной.
 
 <!-- ============ tech-lead ============ -->
 ## Ревью кода
@@ -149,3 +196,5 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
 | 2026-10-24 | product-manager | — → DRAFT | Задача создана при декомпозиции MVP (PRD, раздел 12) |
 | 2026-11-08 | architect | DRAFT → PLAN_REVIEW | Технический план: PostgreSQL 18 + Flyway + JdbcClient + Testcontainers (ADR-0007), V001, профили local/test, compose.yaml, тестовая инфраструктура support/*, README |
 | 2026-11-08 | tech-lead | PLAN_REVIEW → READY | Ревью плана: READY, 3 minor; conventions.md синхронизирован с ADR-0007…0012 |
+| 2026-11-08 | kotlin-backend-developer | READY → IN_PROGRESS | Ветка F-002/T01 от main (5e7aa0d) |
+| 2026-11-08 | kotlin-backend-developer | IN_PROGRESS → IN_REVIEW | PostgreSQL/Flyway/JDBC, V001, профили local/test, compose.yaml, support/*, 5 новых спецификаций, README; 3 minor ревью плана учтены; `gradlew.bat clean build` зелёный (15/15); 3 отклонения описаны в «Реализации» |

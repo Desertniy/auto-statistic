@@ -1,0 +1,6 @@
+# Профиль local: БД из compose.yaml. Учётные данные только для локальной разработки, не эксплуатационные.
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/auto_statistic
+    username: auto_statistic
+    password: auto_statistic

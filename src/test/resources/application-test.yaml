@@ -1,0 +1,6 @@
+# Профиль test (включается в tasks.test): один контейнер PostgreSQL 18 на JVM через Testcontainers JDBC URL (ADR-0007).
+spring:
+  datasource:
+    url: jdbc:tc:postgresql:18-alpine:///auto_statistic?TC_DAEMON=true
+    username: test
+    password: test

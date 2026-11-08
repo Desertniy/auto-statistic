@@ -1,6 +1,16 @@
 spring:
   application.name: auto-statistic
   mvc.problemdetails.enabled: true
+  # Параметры подключения — только из окружения, умолчаний нет (ADR-0007, NFR-SEC-4).
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      connection-timeout: 5000 # мс (HikariConfig.connectionTimeout — long, единицы не принимает)
+      data-source-properties.connectTimeout: 5
 management:
   endpoints.web.exposure.include: health
-  endpoint.health.show-details: never
+  endpoint.health:
+    show-components: always
+    show-details: never

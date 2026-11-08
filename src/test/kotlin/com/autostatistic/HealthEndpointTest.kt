@@ -6,6 +6,7 @@ import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeInstanceOf
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT
@@ -61,11 +62,13 @@ class HealthEndpointTest(
             get("/actuator/env").status.value() shouldBe HttpStatus.NOT_FOUND.value()
         }
 
-        test("health endpoint does not expose component details") {
+        test("health endpoint exposes component statuses without details") {
             val body = get("/actuator/health").responseBody.shouldNotBeNull()
 
-            body.keys shouldNotContain "components"
             body.keys shouldNotContain "details"
+            body["components"].shouldBeInstanceOf<Map<*, *>>().values.forEach { component ->
+                component.shouldBeInstanceOf<Map<*, *>>().keys shouldBe setOf("status")
+            }
         }
 
         test("404 problem detail contains title and instance without internal error data") {
