@@ -8,7 +8,13 @@ spring:
     password: ${DB_PASSWORD}
     hikari:
       connection-timeout: 5000 # мс (HikariConfig.connectionTimeout — long, единицы не принимает)
-      data-source-properties.connectTimeout: 5
+      data-source-properties:
+        # TCP-connect, с.
+        connectTimeout: 5
+        # Полное установление соединения (TCP + SSL + аутентификация), с. Без него старт висит на сервере, который принимает
+        # TCP, но не отвечает по протоколу: у pgjdbc умолчание loginTimeout=0 перекрывает DriverManager.setLoginTimeout,
+        # который выставляет Hikari. socketTimeout не задаём: он ограничил бы и длинные запросы (миграции, отчёты).
+        loginTimeout: 5
 management:
   endpoints.web.exposure.include: health
   endpoint.health:

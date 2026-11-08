@@ -42,6 +42,12 @@ docker compose up -d                                              # PostgreSQL 1
 Проверка: `GET http://localhost:8080/actuator/health` — `{"status":"UP","components":{"db":{"status":"UP"},…}}`.
 Остановка: `docker compose down` (данные сохраняются в томе `postgres-data`; `docker compose down -v` удаляет их).
 
+> **Порт 5432 занят?** Если на машине установлен свой PostgreSQL (служба `postgres`), `docker compose up` может пройти,
+> но приложение подключится к чужому серверу и упадёт с `password authentication failed for user "auto_statistic"`.
+> Проверка: `netstat -ano | findstr :5432` (Windows) или `lsof -i :5432` (Linux/macOS). Решения: остановить локальную
+> службу PostgreSQL либо опубликовать контейнер на другом порту (в `compose.yaml` — `"5433:5432"`, не коммитить) и запустить
+> приложение с `--spring.datasource.url=jdbc:postgresql://localhost:5433/auto_statistic` в `--args`.
+
 ## Конфигурация эксплуатации
 
 Без профиля приложение использует эксплуатационные значения; параметры подключения к БД — **только из окружения**,
@@ -54,7 +60,9 @@ docker compose up -d                                              # PostgreSQL 1
 | `DB_PASSWORD`  | Пароль БД (секрет: не хранится в репозитории)                       |
 
 - Структура БД создаётся и обновляется миграциями Flyway (`src/main/resources/db/migration`) при старте приложения.
-- Недоступная при старте БД — быстрая ошибка старта (таймаут подключения 5 с); пароль в логах не выводится.
+- Недоступная при старте БД — быстрая ошибка старта, а не зависание: таймауты драйвера `connectTimeout` (TCP) и
+  `loginTimeout` (всё установление соединения, включая SSL и аутентификацию) — 5 с, Hikari `connection-timeout` — 5 с;
+  пароль в логах не выводится. Без `DB_*` старт завершается сообщением со списком незаданных переменных.
 - `GET /actuator/health` показывает статус компонентов (в т.ч. `db`) без деталей; при недоступной БД — `503`, `DOWN`.
 
 ### Размещение данных (FR-PD-1)

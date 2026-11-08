@@ -2,7 +2,7 @@
 
 | Поле        | Значение                         |
 |-------------|----------------------------------|
-| Статус      | CHANGES_REQUESTED                |
+| Статус      | IN_REVIEW                        |
 | Фича        | [F-002](./feature.md)            |
 | Тип         | tech                             |
 | Зависит от  | F-001 (все задачи)               |
@@ -177,6 +177,34 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
     `SpringApplication.run` сбрасывает Logback (`LoggerContext.reset()`) и отцепляет аппендер — перехват был бы пустым,
     а проверка «пароля нет в логах» — ложнозелёной.
 
+
+### Круг правок 1 (замечания QA)
+- **D-1 [major] — исправлено.** `src/main/resources/application.yaml`: `spring.datasource.hikari.data-source-properties.loginTimeout: 5`.
+  - Причина: Hikari при инициализации пула вызывает `DriverDataSource.setLoginTimeout(max(1, (500 + connectionTimeout)/1000))` →
+    `DriverManager.setLoginTimeout(5)`, но pgjdbc 42.7.14 (`Driver.timeout`) берёт `loginTimeout` из свойств, где его умолчание
+    `"0"`, и до `DriverManager.getLoginTimeout()` не доходит — таймаута на установление соединения нет. `connectTimeout` ограничивает
+    только TCP-connect, `connection-timeout` Hikari не может прервать поток, заблокированный в драйвере.
+  - `loginTimeout` ограничивает всё установление соединения (TCP, SSL-согласование, аутентификация): драйвер выполняет его в
+    рабочем потоке и ждёт не дольше таймаута, затем бросает `PSQLException` «Connection attempt timed out». Значение 5 с — как
+    у `connectTimeout` и `connection-timeout`; старт на «зависшем» сервере падает за ~7 с.
+  - `socketTimeout` **не задан** сознательно: это таймаут любого чтения из сокета на всё время жизни соединения — он оборвал бы
+    длинные запросы (миграции Flyway, будущие отчёты/выгрузки) и привёл бы к ложным сбоям под нагрузкой. Защиту от зависших
+    запросов при необходимости даёт `statement_timeout`/`queryTimeout` на уровне конкретных операций (решение — за architect,
+    когда появятся такие запросы). Ограничение: при истечении `loginTimeout` рабочий поток драйвера может оставаться
+    заблокированным в чтении, пока сервер не закроет соединение (daemon-поток, на старт и ответ health не влияет).
+  - `DatabaseStartupFailureTest` («…accepts connections but never responds fails without hanging») — зелёный; дополнительно проверяю,
+    что в цепочке исключения есть `SQLException`/`FlywayException` (ошибка подключения, а не посторонний сбой).
+- **З-1 [minor] — учтено.** `shared/infrastructure/MissingDatabaseSettingsFailureAnalyzer` (Boot `FailureAnalyzer`, регистрация в
+  `src/main/resources/META-INF/spring.factories`, не бин): если `spring.datasource.url/username/password` не заданы или остались
+  плейсхолдерами `${DB_*}`, при ошибке старта выводится «Не заданы параметры подключения к БД: переменные окружения DB_URL, …» и
+  действие (задать `DB_*` или профиль `local`). Выводятся только имена переменных, значения — нет. Тесты:
+  `MissingDatabaseSettingsFailureAnalyzerTest` (4 unit) и проверка лога в QA-тесте «startup without connection parameters…».
+- **З-2 [minor] — учтено.** README, «Локальный запуск»: как распознать занятый порт `5432` и обойти (остановить службу или порт `5433`
+  в compose + `--spring.datasource.url`). В «Конфигурации эксплуатации» описаны `connectTimeout`/`loginTimeout`.
+- Прогон: `gradlew.bat clean build` (Docker Desktop 27.2.0) — **26 тестов, 0 упавших**, ktlint + detekt зелёные, ~1 мин 10 с.
+- Отклонение от плана (круг 1): план не добавлял кода приложения — `MissingDatabaseSettingsFailureAnalyzer` добавлен по З-1
+  (диагностика старта, не бизнес-логика, вне слоёв домена; при несогласии ревью — удаляется без влияния на AC).
+
 <!-- ============ tech-lead ============ -->
 ## Ревью кода
 - Вердикт: **IN_TESTING** (0 blocker, 0 major, 3 minor)
@@ -276,3 +304,4 @@ architect, по умолчанию в стеке — PostgreSQL. При разв
 | 2026-11-08 | kotlin-backend-developer | IN_PROGRESS → IN_REVIEW | PostgreSQL/Flyway/JDBC, V001, профили local/test, compose.yaml, support/*, 5 новых спецификаций, README; 3 minor ревью плана учтены; `gradlew.bat clean build` зелёный (15/15); 3 отклонения описаны в «Реализации» |
 | 2026-11-08 | tech-lead | IN_REVIEW → IN_TESTING | Ревью кода: `gradlew.bat clean build` зелёный (15/15); AC-1…AC-6 реализованы; 3 отклонения от плана приняты; 0 blocker, 0 major, 3 minor (`LogCapture` — синхронизация чтения и KDoc, `HealthEndpointTest` — пустые `components`) |
 | 2026-11-08 | qa-engineer | IN_TESTING → CHANGES_REQUESTED | 18 кейсов (14 auto, 4 manual), +7 автотестов QA (`DatabaseStartupFailureTest`, `ProductionDatasourceConfigurationTest`, `TestDatabaseEnvironmentTest`); minor ревью в тестовом коде исправлены; `gradlew.bat clean build`: 21/22, красный тест воспроизводит D-1 [major] — старт зависает на сервере БД, принимающем TCP без ответа (нет `loginTimeout`); 2 minor-замечания (З-1, З-2) |
+| 2026-11-08 | kotlin-backend-developer | CHANGES_REQUESTED → IN_REVIEW | Круг 1: D-1 — драйверный `loginTimeout: 5` (умолчание pgjdbc 0 перекрывало login timeout Hikari), `socketTimeout` не задан (обрывал бы длинные запросы); З-1 — `MissingDatabaseSettingsFailureAnalyzer` с именами незаданных `DB_*`; З-2 — README про занятый порт 5432; `gradlew.bat clean build` зелёный (26/26) |

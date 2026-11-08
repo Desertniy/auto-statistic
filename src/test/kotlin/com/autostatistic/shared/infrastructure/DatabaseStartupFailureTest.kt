@@ -93,11 +93,15 @@ class DatabaseStartupFailureTest :
 
                     // then: старт завершился (ошибкой), а не завис в ожидании ответа сервера
                     outcome.exceptionOrNull().shouldBeNull()
-                    outcome
-                        .getOrNull()
-                        .shouldNotBeNull()
-                        .exceptionOrNull()
-                        .shouldNotBeNull()
+                    val chain =
+                        outcome
+                            .getOrNull()
+                            .shouldNotBeNull()
+                            .exceptionOrNull()
+                            .shouldNotBeNull()
+                            .chain()
+                    // ошибка подключения драйвера (loginTimeout), а не посторонний сбой
+                    chain.any { it is SQLException || it is FlywayException } shouldBe true
                 }
             }
 
@@ -116,6 +120,9 @@ class DatabaseStartupFailureTest :
                         .chain()
                 chain.last().message.orEmpty() shouldContain "'url' must start with \"jdbc\""
                 elapsed shouldBeLessThan 20.seconds
+                // и в логе — понятная диагностика с именами незаданных переменных (З-1)
+                captured.text shouldContain "Не заданы параметры подключения к БД"
+                captured.text shouldContain "DB_URL, DB_USERNAME, DB_PASSWORD"
             }
     })
 
