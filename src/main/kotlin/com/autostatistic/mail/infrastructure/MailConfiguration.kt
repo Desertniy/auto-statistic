@@ -1,25 +1,26 @@
 package com.autostatistic.mail.infrastructure
 
 import org.springframework.beans.factory.ObjectProvider
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Configuration
 import org.springframework.mail.javamail.JavaMailSender
 
 /**
  * Выбор реализации `EmailSender` по `app.mail.mode` (ADR-0011): `stub` — [StubEmailSender] (он же [CapturedEmails]),
- * `smtp` (умолчание) — [SmtpEmailSender], которому нужен `JavaMailSender` Spring Boot (создаётся при `spring.mail.host`).
+ * `smtp` (умолчание, в т.ч. пустое значение) — [SmtpEmailSender], которому нужен `JavaMailSender` Spring Boot (создаётся
+ * при `spring.mail.host`). Режим разбирается [MailModeCondition] так же, как в [AppMailProperties].
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(AppMailProperties::class)
 class MailConfiguration {
     @Bean
-    @ConditionalOnProperty(prefix = "app.mail", name = ["mode"], havingValue = "stub")
+    @Conditional(OnStubMailMode::class)
     fun stubEmailSender(): StubEmailSender = StubEmailSender()
 
     @Bean
-    @ConditionalOnProperty(prefix = "app.mail", name = ["mode"], havingValue = "smtp", matchIfMissing = true)
+    @Conditional(OnSmtpMailMode::class)
     fun smtpEmailSender(
         mailSender: ObjectProvider<JavaMailSender>,
         properties: AppMailProperties,

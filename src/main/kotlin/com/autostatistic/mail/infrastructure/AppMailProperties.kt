@@ -9,6 +9,12 @@ enum class MailMode {
 
     /** Письма уходят через SMTP ([SmtpEmailSender]) — эксплуатация (умолчание). */
     SMTP,
+    ;
+
+    companion object {
+        /** Режим, если `app.mail.mode` не задан или пуст: один для свойства и для выбора бина ([MailModeCondition]). */
+        val DEFAULT: MailMode = SMTP
+    }
 }
 
 /**
@@ -17,7 +23,7 @@ enum class MailMode {
  */
 @ConfigurationProperties("app.mail")
 data class AppMailProperties(
-    val mode: MailMode = MailMode.SMTP,
+    val mode: MailMode = MailMode.DEFAULT,
     val fromAddress: String? = null,
     val fromName: String = "auto-statistic",
 ) {

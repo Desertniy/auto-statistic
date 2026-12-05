@@ -104,9 +104,8 @@ class MailEnvironmentConfigurationTest :
                     .run { context -> startupFailureMessages(context) shouldContain "app.mail.mode" }
             }
 
-            // Замечание QA T03 З-1 (low, не нарушение AC): при пустом APP_MAIL_MODE ни одно условие бина не срабатывает,
-            // приложение стартует без EmailSender. Включить после исправления (см. «Тестирование» в T03).
-            test("a blank mode does not start the application without an email sender").config(enabled = false) {
+            // Замечание QA T03 З-1, F-002/T04 AC-9: пустое значение — режим по умолчанию (smtp), как у AppMailProperties.
+            test("a blank mode does not start the application without an email sender") {
                 runner
                     .withPropertyValues(
                         "app.mail.mode=",
@@ -114,11 +113,56 @@ class MailEnvironmentConfigurationTest :
                         "app.mail.from-address=noreply@example.org",
                         "spring.mail.host=h",
                     ).run { context ->
-                        // либо старт падает, либо отправитель есть — молча без EmailSender приложение работать не должно
-                        if (context.startupFailure == null) {
-                            context.getBeansOfType(EmailSender::class.java).size shouldBe 1
-                        }
+                        context.startupFailure.shouldBeNull()
+                        context
+                            .getBeansOfType(EmailSender::class.java)
+                            .values
+                            .single()
+                            .shouldBeInstanceOf<SmtpEmailSender>()
+                        context.getBean(AppMailProperties::class.java).mode shouldBe MailMode.SMTP
                     }
+            }
+
+            test("AC-9: a blank APP_MAIL_MODE selects the default smtp sender") {
+                runner
+                    .withEnvironment(
+                        "APP_MAIL_MODE" to "",
+                        "APP_WEB_BASE_URL" to "https://a.example.org",
+                        "APP_MAIL_FROM_ADDRESS" to "noreply@example.org",
+                        "SPRING_MAIL_HOST" to "h",
+                    ).run { context ->
+                        context.startupFailure.shouldBeNull()
+                        context
+                            .getBeansOfType(EmailSender::class.java)
+                            .values
+                            .single()
+                            .shouldBeInstanceOf<SmtpEmailSender>()
+                    }
+            }
+
+            test("AC-9: a whitespace-only APP_MAIL_MODE selects the default smtp sender") {
+                // Окружение, а не withPropertyValues: значение передаётся как есть, без обрезки пробелов.
+                runner
+                    .withEnvironment(
+                        "APP_MAIL_MODE" to "   ",
+                        "APP_WEB_BASE_URL" to "https://a.example.org",
+                        "APP_MAIL_FROM_ADDRESS" to "noreply@example.org",
+                        "SPRING_MAIL_HOST" to "h",
+                    ).run { context ->
+                        context.startupFailure.shouldBeNull()
+                        context
+                            .getBeansOfType(EmailSender::class.java)
+                            .values
+                            .single()
+                            .shouldBeInstanceOf<SmtpEmailSender>()
+                        context.getBean(AppMailProperties::class.java).mode shouldBe MailMode.SMTP
+                    }
+            }
+
+            test("AC-9: a blank mode without the sender address fails the startup instead of running without a sender") {
+                runner
+                    .withPropertyValues("app.mail.mode=", "app.web.base-url=https://a.example.org", "spring.mail.host=h")
+                    .run { context -> startupFailureMessages(context) shouldContain "app.mail.from-address" }
             }
         }
 

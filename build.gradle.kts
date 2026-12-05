@@ -33,6 +33,10 @@ dependencies {
     implementation(libs.jackson.module.kotlin)
     implementation(libs.kotlin.reflect)
     implementation(libs.arrow.core)
+    // Bean Validation не используется (ADR-0008): модуль springdoc тянет hibernate-validator транзитивно (ADR-0013).
+    implementation(libs.springdoc.openapi.starter.webmvc.ui) {
+        exclude(group = "org.springframework.boot", module = "spring-boot-validation")
+    }
     runtimeOnly(libs.postgresql)
 
     testImplementation(platform(libs.kotest.bom))
@@ -48,13 +52,37 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
-tasks.test {
+/** Спецификация API для frontend (ADR-0013): генерируется из кода, сверяется с кодом в `test`. */
+val openApiSpec = layout.projectDirectory.file("docs/api/openapi.yaml")
+
+tasks.withType<Test>().configureEach {
     useJUnitPlatform { includeEngines("kotest") }
     systemProperty("spring.profiles.active", "test")
+    systemProperty("openapi.spec.path", openApiSpec.asFile.absolutePath)
     testLogging {
         events("passed", "skipped", "failed")
         exceptionFormat = TestExceptionFormat.FULL
     }
+}
+
+tasks.test {
+    // Правка файла спецификации перезапускает тесты, а не берёт результат из кеша.
+    inputs
+        .files(openApiSpec)
+        .withPropertyName("openApiSpec")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+tasks.register<Test>("updateOpenApiSpec") {
+    group = "documentation"
+    description = "Regenerates docs/api/openapi.yaml from the code (ADR-0013)"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    systemProperty("openapi.spec.update", "true")
+    filter { includeTestsMatching("com.autostatistic.shared.api.OpenApiSpecificationTest") }
+    // Файл намеренно не объявлен outputs: иначе Gradle увидит неявную зависимость test от этой задачи.
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
 }
 
 ktlint {
