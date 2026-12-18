@@ -1,0 +1,313 @@
+openapi: 3.1.0
+info:
+  description: "Ошибки — RFC 7807 ProblemDetail: type urn:auto-statistic:problem:<code>,\
+    \ расширение code; ошибки полей — errors[]"
+  title: auto-statistic API
+  version: v1
+servers:
+- url: /
+tags:
+- description: "Регистрация, подтверждение email, вход и выход"
+  name: auth
+- description: Политика конфиденциальности и согласие на обработку ПДн
+  name: legal-documents
+paths:
+  /api/v1/auth/register:
+    post:
+      description: Ответ 202 одинаков для нового и уже зарегистрированного email
+      operationId: register
+      requestBody:
+        content:
+          application/json:
+            example:
+              email: user@example.com
+              password: a unique passphrase
+              name: Иван
+              personalDataConsent: true
+              privacyPolicyAccepted: true
+              privacyPolicyVersionId: privacy-policy-stub-1
+              consentVersionId: personal-data-consent-stub-1
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              example:
+                message: "Мы отправили письмо на указанный адрес. Перейдите по ссы\
+                  лке из письма, чтобы подтвердить email."
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+          description: Запрос принят
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                malformed-json:
+                  description: malformed-json
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: Failed to read request
+                    instance: /api/v1/auth/register
+                outdated-version:
+                  description: outdated-version
+                  value:
+                    type: urn:auto-statistic:problem:validation-failed
+                    title: Некорректные данные
+                    status: 400
+                    detail: Проверьте поля запроса
+                    instance: /api/v1/auth/register
+                    code: validation-failed
+                    errors:
+                    - field: privacyPolicyVersionId
+                      code: NOT_CURRENT_VERSION
+                      message: Примите актуальную версию документа
+                validation-failed:
+                  description: validation-failed
+                  value:
+                    type: urn:auto-statistic:problem:validation-failed
+                    title: Некорректные данные
+                    status: 400
+                    detail: Проверьте поля запроса
+                    instance: /api/v1/auth/register
+                    code: validation-failed
+                    errors:
+                    - field: email
+                      code: INVALID_FORMAT
+                      message: Некорректный формат email
+                    - field: password
+                      code: TOO_SHORT
+                      message: Пароль не короче 12 символов
+              schema:
+                anyOf:
+                - $ref: "#/components/schemas/ValidationProblemDetail"
+                - $ref: "#/components/schemas/ProblemDetail"
+          description: Ошибка полей или некорректный JSON
+      summary: Регистрация с согласием на обработку ПДн
+      tags:
+      - auth
+  /api/v1/legal-documents/current:
+    get:
+      operationId: getCurrentLegalDocuments
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentLegalDocumentsResponse"
+          description: Текущие документы
+      summary: Текущие версии политики и согласия
+      tags:
+      - legal-documents
+  /api/v1/legal-documents/{versionId}:
+    get:
+      operationId: getLegalDocumentVersion
+      parameters:
+      - description: Идентификатор опубликованной версии
+        example: privacy-policy-stub-1
+        in: path
+        name: versionId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LegalDocumentResponse"
+          description: Документ найден
+        "404":
+          content:
+            application/problem+json:
+              examples:
+                legal-document-not-found:
+                  description: legal-document-not-found
+                  value:
+                    type: urn:auto-statistic:problem:legal-document-not-found
+                    title: Документ не найден
+                    status: 404
+                    detail: Версия документа не найдена
+                    instance: /api/v1/legal-documents/unknown-1
+                    code: legal-document-not-found
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Документ не найден
+      summary: Опубликованная версия документа
+      tags:
+      - legal-documents
+components:
+  schemas:
+    CurrentLegalDocumentsResponse:
+      type: object
+      properties:
+        documents:
+          type: array
+          items:
+            $ref: "#/components/schemas/LegalDocumentResponse"
+    FieldError:
+      type: object
+      description: Ошибка поля запроса
+      properties:
+        code:
+          type: string
+          description: Машинный код ошибки поля
+          example: INVALID_FORMAT
+        field:
+          type: string
+          description: Имя поля запроса
+          example: email
+        message:
+          type: string
+          description: Сообщение для пользователя
+          example: Некорректный формат email
+      required:
+      - code
+      - field
+      - message
+    LegalDocumentResponse:
+      type: object
+      properties:
+        effectiveFrom:
+          type: string
+          format: date
+          example: 2026-01-01
+        stub:
+          type: boolean
+          example: true
+        text:
+          type: string
+          example: Текст опубликованного документа
+        type:
+          type: string
+          enum:
+          - PRIVACY_POLICY
+          - PERSONAL_DATA_CONSENT
+        versionId:
+          type: string
+          example: privacy-policy-stub-1
+    MessageResponse:
+      type: object
+      properties:
+        message:
+          type: string
+      required:
+      - message
+    ProblemDetail:
+      type: object
+      description: Ошибка API в формате RFC 7807
+      properties:
+        code:
+          type:
+          - string
+          - "null"
+          description: Машинный код ошибки (= <code> из type); нет у стандартных ошибок
+            Spring
+          example: legal-document-not-found
+        detail:
+          type:
+          - string
+          - "null"
+          description: Сообщение для пользователя
+          example: Версия документа не найдена
+        instance:
+          type:
+          - string
+          - "null"
+          format: uri
+          description: Путь запроса
+          example: /api/v1/legal-documents/unknown-1
+        status:
+          type: integer
+          format: int32
+          description: HTTP-статус
+          example: 404
+        title:
+          type: string
+          description: Краткое имя проблемы
+          example: Документ не найден
+        type:
+          type: string
+          format: uri
+          description: urn:auto-statistic:problem:<code>; about:blank — стандартная
+            ошибка Spring
+          example: urn:auto-statistic:problem:legal-document-not-found
+      required:
+      - status
+      - title
+      - type
+    RegisterRequest:
+      type: object
+      properties:
+        consentVersionId:
+          type:
+          - string
+          - "null"
+          example: personal-data-consent-stub-1
+        email:
+          type:
+          - string
+          - "null"
+          format: email
+          example: user@example.com
+          maxLength: 254
+        name:
+          type:
+          - string
+          - "null"
+          example: Иван
+          maxLength: 100
+        password:
+          type:
+          - string
+          - "null"
+          format: password
+          description: От 12 до 128 символов. Пароль не равен email и отсутствует
+            в списке распространённых паролей.
+          maxLength: 128
+          minLength: 12
+        personalDataConsent:
+          type:
+          - boolean
+          - "null"
+          example: true
+        privacyPolicyAccepted:
+          type:
+          - boolean
+          - "null"
+          example: true
+        privacyPolicyVersionId:
+          type:
+          - string
+          - "null"
+          example: privacy-policy-stub-1
+      required:
+      - consentVersionId
+      - email
+      - password
+      - personalDataConsent
+      - privacyPolicyAccepted
+      - privacyPolicyVersionId
+    ValidationProblemDetail:
+      type: object
+      allOf:
+      - $ref: "#/components/schemas/ProblemDetail"
+      - type: object
+        properties:
+          code:
+            type: string
+            description: Всегда validation-failed
+            example: validation-failed
+          errors:
+            type: array
+            description: Ошибки полей
+            items:
+              $ref: "#/components/schemas/FieldError"
+            minItems: 1
+      description: "Ошибка валидации: все ошибки полей запроса сразу"
+      required:
+      - code
+      - errors

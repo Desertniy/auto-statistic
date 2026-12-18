@@ -22,9 +22,17 @@ class ProblemDetailSchema(
     val title: String,
     @field:Schema(requiredMode = REQUIRED, description = "HTTP-статус", example = "404")
     val status: Int,
-    @field:Schema(requiredMode = NOT_REQUIRED, description = "Сообщение для пользователя", example = "Версия документа не найдена")
+    @field:Schema(
+        requiredMode = NOT_REQUIRED,
+        description = "Сообщение для пользователя",
+        example = "Версия документа не найдена",
+    )
     val detail: String?,
-    @field:Schema(requiredMode = NOT_REQUIRED, description = "Путь запроса", example = "/api/v1/legal-documents/unknown-1")
+    @field:Schema(
+        requiredMode = NOT_REQUIRED,
+        description = "Путь запроса",
+        example = "/api/v1/legal-documents/unknown-1",
+    )
     val instance: URI?,
     @field:Schema(
         requiredMode = NOT_REQUIRED,

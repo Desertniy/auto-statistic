@@ -10,6 +10,10 @@ data class FieldError(
     val field: String,
     @field:Schema(requiredMode = REQUIRED, description = "Машинный код ошибки поля", example = "INVALID_FORMAT")
     val code: String,
-    @field:Schema(requiredMode = REQUIRED, description = "Сообщение для пользователя", example = "Некорректный формат email")
+    @field:Schema(
+        requiredMode = REQUIRED,
+        description = "Сообщение для пользователя",
+        example = "Некорректный формат email",
+    )
     val message: String,
 )

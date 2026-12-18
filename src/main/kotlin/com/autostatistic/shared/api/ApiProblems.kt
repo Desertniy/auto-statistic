@@ -1,5 +1,6 @@
 package com.autostatistic.shared.api
 
+import arrow.core.NonEmptyList
 import org.springframework.http.HttpStatus
 import org.springframework.http.ProblemDetail
 import java.net.URI
@@ -11,6 +12,11 @@ import java.net.URI
  */
 object ApiProblems {
     private const val TYPE_PREFIX = "urn:auto-statistic:problem:"
+
+    fun validation(errors: NonEmptyList<FieldError>): ProblemDetail =
+        problem(HttpStatus.BAD_REQUEST, "validation-failed", "Некорректные данные", "Проверьте поля запроса").apply {
+            setProperty("errors", errors.toList())
+        }
 
     fun problem(
         status: HttpStatus,

@@ -22,6 +22,7 @@ abstract class MailModeCondition(
 
     private fun modeOf(context: ConditionContext): MailMode =
         Binder.get(context.environment).bind(PROPERTY, MailMode::class.java).orElse(MailMode.DEFAULT)
+            ?: MailMode.DEFAULT
 
     private companion object {
         const val PROPERTY = "app.mail.mode"

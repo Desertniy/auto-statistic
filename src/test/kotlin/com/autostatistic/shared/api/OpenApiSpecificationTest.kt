@@ -1,0 +1,74 @@
+package com.autostatistic.shared.api
+
+import io.kotest.assertions.fail
+import io.kotest.core.extensions.ApplyExtension
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.extensions.spring.SpringExtension
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT
+import org.springframework.test.web.servlet.client.RestTestClient
+import java.nio.file.Files
+import java.nio.file.Path
+
+@SpringBootTest(webEnvironment = RANDOM_PORT, properties = ["springdoc.api-docs.enabled=true"])
+@AutoConfigureRestTestClient
+@ApplyExtension(SpringExtension::class)
+class OpenApiSpecificationTest(
+    client: RestTestClient,
+) : FunSpec({
+        test("the generated OpenAPI describes implemented operations and matches the checked-in YAML") {
+            val response =
+                client
+                    .get()
+                    .uri(
+                        "/v3/api-docs.yaml",
+                    ).exchange()
+                    .expectStatus()
+                    .isOk
+                    .returnResult(String::class.java)
+            val generated = normalizeYaml(response.responseBody.shouldNotBeNull())
+            generated shouldContain "operationId: getCurrentLegalDocuments"
+            generated shouldContain "operationId: getLegalDocumentVersion"
+            generated shouldContain "operationId: register"
+            generated shouldContain "version: v1"
+            generated shouldContain "url: /"
+            generated shouldNotContain "/actuator"
+
+            val path = Path.of(System.getProperty("openapi.spec.path") ?: fail("Run OpenAPI verification via Gradle"))
+            checkOrUpdateSpec(path, generated)
+        }
+    })
+
+private const val REGENERATE = "Run ./gradlew updateOpenApiSpec (Windows: gradlew.bat updateOpenApiSpec)"
+
+private fun normalizeYaml(yaml: String): String = yaml.replace("\r\n", "\n").trimEnd() + "\n"
+
+private fun checkOrUpdateSpec(
+    path: Path,
+    generated: String,
+) {
+    if (System.getProperty("openapi.spec.update").toBoolean()) {
+        Files.createDirectories(path.parent)
+        Files.writeString(path, generated)
+        return
+    }
+    if (!Files.isRegularFile(path)) fail("docs/api/openapi.yaml not found. $REGENERATE")
+    val expectedLines = normalizeYaml(Files.readString(path)).lines()
+    val actualLines = generated.lines()
+    val difference =
+        (0 until maxOf(expectedLines.size, actualLines.size)).firstOrNull {
+            expectedLines.getOrNull(it) != actualLines.getOrNull(it)
+        }
+    if (difference != null) {
+        fail(
+            "OpenAPI differs at line ${difference + 1}. " +
+                "Checked in: ${expectedLines.getOrNull(
+                    difference,
+                )}. Generated: ${actualLines.getOrNull(difference)}. $REGENERATE",
+        )
+    }
+}

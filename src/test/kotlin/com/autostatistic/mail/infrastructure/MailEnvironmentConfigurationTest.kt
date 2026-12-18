@@ -159,10 +159,15 @@ class MailEnvironmentConfigurationTest :
                     }
             }
 
-            test("AC-9: a blank mode without the sender address fails the startup instead of running without a sender") {
+            test(
+                "AC-9: a blank mode without the sender address fails the startup instead of running without a sender",
+            ) {
                 runner
-                    .withPropertyValues("app.mail.mode=", "app.web.base-url=https://a.example.org", "spring.mail.host=h")
-                    .run { context -> startupFailureMessages(context) shouldContain "app.mail.from-address" }
+                    .withPropertyValues(
+                        "app.mail.mode=",
+                        "app.web.base-url=https://a.example.org",
+                        "spring.mail.host=h",
+                    ).run { context -> startupFailureMessages(context) shouldContain "app.mail.from-address" }
             }
         }
 

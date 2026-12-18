@@ -33,10 +33,10 @@ dependencies {
     implementation(libs.jackson.module.kotlin)
     implementation(libs.kotlin.reflect)
     implementation(libs.arrow.core)
-    // Bean Validation не используется (ADR-0008): модуль springdoc тянет hibernate-validator транзитивно (ADR-0013).
-    implementation(libs.springdoc.openapi.starter.webmvc.ui) {
-        exclude(group = "org.springframework.boot", module = "spring-boot-validation")
-    }
+    implementation(libs.spring.security.crypto)
+    implementation(libs.bouncycastle)
+    // springdoc requires Hibernate Validator while inspecting schemas. API validation remains in Arrow (ADR-0008).
+    implementation(libs.springdoc.openapi.starter.webmvc.ui)
     runtimeOnly(libs.postgresql)
 
     testImplementation(platform(libs.kotest.bom))
@@ -76,7 +76,10 @@ tasks.test {
 tasks.register<Test>("updateOpenApiSpec") {
     group = "documentation"
     description = "Regenerates docs/api/openapi.yaml from the code (ADR-0013)"
-    testClassesDirs = sourceSets.test.get().output.classesDirs
+    testClassesDirs =
+        sourceSets.test
+            .get()
+            .output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     systemProperty("openapi.spec.update", "true")
     filter { includeTestsMatching("com.autostatistic.shared.api.OpenApiSpecificationTest") }
