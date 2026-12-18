@@ -85,7 +85,20 @@ paths:
                 anyOf:
                 - $ref: "#/components/schemas/ValidationProblemDetail"
                 - $ref: "#/components/schemas/ProblemDetail"
-          description: Ошибка полей или некорректный JSON
+          description: |2
+
+            Ошибка полей (`validation-failed`) или некорректный JSON.
+            Допустимые пары `field` и `code` в `errors` для регистрации:
+
+            | Поле | Коды |
+            | --- | --- |
+            | `email` | `REQUIRED`, `INVALID_FORMAT`, `TOO_LONG` |
+            | `password` | `REQUIRED`, `TOO_SHORT`, `TOO_LONG`, `EQUALS_EMAIL`, `COMMON_PASSWORD` |
+            | `name` | `TOO_LONG` |
+            | `personalDataConsent` | `CONSENT_REQUIRED` |
+            | `privacyPolicyAccepted` | `ACCEPTANCE_REQUIRED` |
+            | `privacyPolicyVersionId` | `REQUIRED`, `NOT_CURRENT_VERSION` |
+            | `consentVersionId` | `REQUIRED`, `NOT_CURRENT_VERSION` |
       summary: Регистрация с согласием на обработку ПДн
       tags:
       - auth

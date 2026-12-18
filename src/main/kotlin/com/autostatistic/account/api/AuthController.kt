@@ -50,7 +50,7 @@ class AuthController(
     )
     @ApiResponse(
         responseCode = "400",
-        description = "Ошибка полей или некорректный JSON",
+        description = BAD_REQUEST_DESCRIPTION,
         content = [
             Content(
                 mediaType = APPLICATION_PROBLEM_JSON_VALUE,
@@ -108,6 +108,20 @@ class AuthController(
         )
 
     private companion object {
+        const val BAD_REQUEST_DESCRIPTION = """
+Ошибка полей (`validation-failed`) или некорректный JSON.
+Допустимые пары `field` и `code` в `errors` для регистрации:
+
+| Поле | Коды |
+| --- | --- |
+| `email` | `REQUIRED`, `INVALID_FORMAT`, `TOO_LONG` |
+| `password` | `REQUIRED`, `TOO_SHORT`, `TOO_LONG`, `EQUALS_EMAIL`, `COMMON_PASSWORD` |
+| `name` | `TOO_LONG` |
+| `personalDataConsent` | `CONSENT_REQUIRED` |
+| `privacyPolicyAccepted` | `ACCEPTANCE_REQUIRED` |
+| `privacyPolicyVersionId` | `REQUIRED`, `NOT_CURRENT_VERSION` |
+| `consentVersionId` | `REQUIRED`, `NOT_CURRENT_VERSION` |
+"""
         const val ACCEPTED_MESSAGE =
             "Мы отправили письмо на указанный адрес. Перейдите по ссылке из письма, чтобы подтвердить email."
         const val REQUEST_EXAMPLE = """
