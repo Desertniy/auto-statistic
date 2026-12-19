@@ -64,7 +64,14 @@ data class EmailVerificationToken(
     val expiresAt: Instant,
     val usedAt: Instant? = null,
     val revokedAt: Instant? = null,
-)
+) {
+    fun consume(now: Instant): Either<ConfirmationError, EmailVerificationToken> =
+        either {
+            ensure(usedAt == null && revokedAt == null) { ConfirmationError.AlreadyUsedOrRevoked(userId) }
+            ensure(now < expiresAt) { ConfirmationError.Expired(userId) }
+            copy(usedAt = now)
+        }
+}
 
 sealed interface RegistrationOutcome {
     data class Registered(
