@@ -9,7 +9,12 @@ import com.autostatistic.account.domain.SessionId
 import com.autostatistic.account.domain.User
 import com.autostatistic.account.domain.UserId
 import com.autostatistic.account.domain.ValidPassword
+import com.autostatistic.audit.application.SecurityAuditLog
+import com.autostatistic.audit.application.SecurityAuditRepository
+import com.autostatistic.audit.domain.SecurityAuditEvent
 import com.autostatistic.shared.domain.EmailAddress
+import com.autostatistic.shared.domain.IpAddress
+import com.autostatistic.shared.domain.RequestContext
 import com.autostatistic.shared.domain.SecretToken
 import com.autostatistic.shared.domain.TokenHash
 import io.kotest.assertions.arrow.core.shouldBeLeft
@@ -26,6 +31,7 @@ class LoginTest :
     FunSpec({
         val time = Instant.parse("2026-12-19T12:00:00Z")
         val email = "owner@example.com"
+        val request = RequestContext(IpAddress("127.0.0.1"), null)
         val tester =
             User(
                 id = UserId(UUID.randomUUID()),
@@ -47,6 +53,13 @@ class LoginTest :
                 { SecretToken(FIXTURE_TOKEN) },
                 sessions,
                 Clock.fixed(time, ZoneOffset.UTC),
+                SecurityAuditLog(
+                    object : SecurityAuditRepository {
+                        override fun insert(event: SecurityAuditEvent) = Unit
+
+                        override fun deleteOlderThan(threshold: Instant): Int = 0
+                    },
+                ),
             )
 
         test("unknown and malformed emails perform exactly one dummy password check") {
@@ -54,7 +67,7 @@ class LoginTest :
                 val hasher = CountingHasher()
                 val sessions = RecordingSessions()
                 loginWith(tester, hasher, sessions)
-                    .login(raw, RawPassword("wrong"))
+                    .login(raw, RawPassword("wrong"), request)
                     .shouldBeLeft(LoginFailure.UnknownEmail(raw))
                 hasher.checks shouldBe listOf(Check.DUMMY)
                 sessions.inserted.size shouldBe 0
@@ -66,7 +79,7 @@ class LoginTest :
                 val hasher = CountingHasher()
                 val sessions = RecordingSessions()
                 loginWith(user, hasher, sessions)
-                    .login(email, RawPassword("wrong"))
+                    .login(email, RawPassword("wrong"), request)
                     .shouldBeLeft(LoginFailure.WrongPassword(tester.id))
                 hasher.checks shouldBe listOf(Check.REAL)
                 sessions.inserted.size shouldBe 0
@@ -77,7 +90,7 @@ class LoginTest :
             val hasher = CountingHasher()
             val sessions = RecordingSessions()
             loginWith(tester.copy(emailConfirmedAt = null), hasher, sessions)
-                .login(email, RawPassword("correct"))
+                .login(email, RawPassword("correct"), request)
                 .shouldBeLeft(LoginFailure.EmailNotConfirmed(tester.id))
             hasher.checks shouldBe listOf(Check.REAL)
             sessions.inserted.size shouldBe 0
@@ -86,7 +99,12 @@ class LoginTest :
         test("a successful login performs one check and persists only a token hash") {
             val hasher = CountingHasher()
             val sessions = RecordingSessions()
-            val issued = loginWith(tester, hasher, sessions).login(email, RawPassword("correct")).shouldBeRight()
+            val issued =
+                loginWith(
+                    tester,
+                    hasher,
+                    sessions,
+                ).login(email, RawPassword("correct"), request).shouldBeRight()
             hasher.checks shouldBe listOf(Check.REAL)
             sessions.inserted shouldBe listOf(AuthSession(issued.id, tester.id, issued.token.hash(), time))
         }

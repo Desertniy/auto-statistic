@@ -6,10 +6,12 @@ import com.autostatistic.account.domain.EmailVerificationToken
 import com.autostatistic.account.domain.ResendOutcome
 import com.autostatistic.account.domain.User
 import com.autostatistic.account.domain.UserId
+import com.autostatistic.audit.application.SecurityAuditLog
 import com.autostatistic.mail.application.EmailSender
 import com.autostatistic.shared.application.SecretTokenGenerator
 import com.autostatistic.shared.application.TransactionRunner
 import com.autostatistic.shared.domain.EmailAddress
+import com.autostatistic.shared.domain.RequestContext
 import com.autostatistic.shared.domain.SecretToken
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -26,8 +28,23 @@ class ResendConfirmation(
     private val emails: AccountEmails,
     private val emailSender: EmailSender,
     private val clock: Clock,
+    private val audit: SecurityAuditLog,
 ) {
-    fun resend(email: EmailAddress): ResendOutcome =
+    fun resend(
+        email: EmailAddress,
+        enteredEmail: String,
+        request: RequestContext,
+    ): ResendOutcome =
+        resendIfNeeded(email).also { outcome ->
+            val at = clock.instant()
+            when (outcome) {
+                is ResendOutcome.Sent -> audit.confirmationResent(outcome.userId.value, request, at)
+                is ResendOutcome.AlreadyConfirmed -> audit.resendAlreadyConfirmed(outcome.userId.value, request, at)
+                ResendOutcome.UnknownEmail -> audit.resendUnknownEmail(enteredEmail, request, at)
+            }
+        }
+
+    private fun resendIfNeeded(email: EmailAddress): ResendOutcome =
         when (val effect = transactions.inTransaction<Nothing, ResendEffect> { Either.Right(prepare(email)) }.merge()) {
             is ResendEffect.NoMail -> {
                 effect.outcome

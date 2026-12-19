@@ -90,6 +90,7 @@ private fun checkOrUpdateSpec(
     }
     if (!Files.isRegularFile(path)) fail("docs/api/openapi.yaml not found. $REGENERATE")
     val expectedLines = normalizeYaml(Files.readString(path)).lines()
+    expectedLines.none { it.trimStart().startsWith("/") && it.contains("audit", ignoreCase = true) } shouldBe true
     val actualLines = generated.lines()
     val difference =
         (0 until maxOf(expectedLines.size, actualLines.size)).firstOrNull {

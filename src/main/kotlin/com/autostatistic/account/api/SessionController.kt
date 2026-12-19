@@ -10,6 +10,7 @@ import com.autostatistic.shared.api.ApiProblems
 import com.autostatistic.shared.api.FieldError
 import com.autostatistic.shared.api.ProblemDetailSchema
 import com.autostatistic.shared.api.ValidationProblemDetailSchema
+import com.autostatistic.shared.domain.RequestContext
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Content
@@ -114,6 +115,7 @@ class SessionController(
             content = [Content(examples = [ExampleObject(value = AccountApiExamples.LOGIN_REQUEST)])],
         )
         request: LoginRequest,
+        @Parameter(hidden = true) context: RequestContext,
     ): ResponseEntity<*> {
         val email = request.email.orEmpty()
         val password = request.password.orEmpty()
@@ -124,7 +126,7 @@ class SessionController(
             }.toNonEmptyListOrNull()
         if (errors != null) return ResponseEntity.of(ApiProblems.validation(errors)).build<ProblemDetail>()
 
-        return login.login(email, RawPassword(password)).fold(
+        return login.login(email, RawPassword(password), context).fold(
             { ResponseEntity.of(it.problem()).build<ProblemDetail>() },
             { ResponseEntity.ok(LoginResponse(it.token.value)) },
         )
@@ -135,8 +137,9 @@ class SessionController(
     @ApiResponse(responseCode = "204", description = "Сессия завершена", content = [Content()])
     fun logout(
         @Parameter(hidden = true) @AuthenticationPrincipal principal: AuthenticatedUser,
+        @Parameter(hidden = true) context: RequestContext,
     ): ResponseEntity<Void> {
-        logout.logout(principal)
+        logout.logout(principal, context)
         return ResponseEntity.noContent().build()
     }
 
