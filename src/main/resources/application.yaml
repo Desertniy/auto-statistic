@@ -31,6 +31,9 @@ management:
     show-components: always
     show-details: never
 app:
+  audit:
+    retention: P365D
+    purge-cron: "0 30 3 * * *"
   legal:
     # Версии политики и согласия (F-002/T02). Опубликованная версия неизменяема: новый текст — новая запись с новым id.
     # Оператор добавляет версии своим файлом (--spring.config.additional-location), повторяя в нём весь список (README).

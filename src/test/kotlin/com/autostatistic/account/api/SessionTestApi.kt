@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.client.RestTestClient
 internal class SessionTestApi(
     private val client: RestTestClient,
     private val emails: CapturedEmails,
+    private val userAgent: String? = null,
 ) {
     private val json = object : ParameterizedTypeReference<Map<String, Any?>>() {}
 
@@ -26,6 +27,7 @@ internal class SessionTestApi(
         .uri(path)
         .also { builder ->
             if (body != null) builder.contentType(APPLICATION_JSON).body(body)
+            if (userAgent != null) builder.header(HttpHeaders.USER_AGENT, userAgent)
             if (authorization != null) builder.header(HttpHeaders.AUTHORIZATION, authorization)
         }.exchange()
         .returnResult(json)
@@ -48,16 +50,18 @@ internal class SessionTestApi(
     }
 
     fun confirm(email: String) {
+        post(AccountApiExamples.CONFIRM_PATH, mapOf("token" to latestToken(email))).status shouldBe HttpStatus.OK
+    }
+
+    fun latestToken(email: String): String {
         val address = EmailAddress.parse(email).getOrNull().shouldNotBeNull()
-        val token =
-            emails
-                .lastFor(
-                    address,
-                ).shouldNotBeNull()
-                .body
-                .substringAfter("/confirm-email?token=")
-                .substringBefore('\n')
-        post(AccountApiExamples.CONFIRM_PATH, mapOf("token" to token)).status shouldBe HttpStatus.OK
+        return emails
+            .lastFor(
+                address,
+            ).shouldNotBeNull()
+            .body
+            .substringAfter("/confirm-email?token=")
+            .substringBefore('\n')
     }
 
     fun login(

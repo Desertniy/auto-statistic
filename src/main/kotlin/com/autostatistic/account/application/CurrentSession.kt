@@ -2,7 +2,9 @@ package com.autostatistic.account.application
 
 import com.autostatistic.account.domain.AuthenticatedUser
 import com.autostatistic.account.domain.UserId
+import com.autostatistic.audit.application.SecurityAuditLog
 import com.autostatistic.shared.domain.EmailAddress
+import com.autostatistic.shared.domain.RequestContext
 import com.autostatistic.shared.domain.SecretToken
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -11,9 +13,14 @@ import java.time.Clock
 class Logout(
     private val sessions: AuthSessionRepository,
     private val clock: Clock,
+    private val audit: SecurityAuditLog,
 ) {
-    fun logout(principal: AuthenticatedUser) {
+    fun logout(
+        principal: AuthenticatedUser,
+        request: RequestContext,
+    ) {
         sessions.revoke(principal.sessionId, clock.instant())
+        audit.loggedOut(principal.userId.value, request, clock.instant())
     }
 }
 

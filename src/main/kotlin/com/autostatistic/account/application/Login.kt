@@ -9,8 +9,10 @@ import com.autostatistic.account.domain.PasswordHasher
 import com.autostatistic.account.domain.RawPassword
 import com.autostatistic.account.domain.SessionId
 import com.autostatistic.account.domain.UserId
+import com.autostatistic.audit.application.SecurityAuditLog
 import com.autostatistic.shared.application.SecretTokenGenerator
 import com.autostatistic.shared.domain.EmailAddress
+import com.autostatistic.shared.domain.RequestContext
 import com.autostatistic.shared.domain.SecretToken
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -29,8 +31,36 @@ class Login(
     private val tokenGenerator: SecretTokenGenerator,
     private val sessions: AuthSessionRepository,
     private val clock: Clock,
+    private val audit: SecurityAuditLog,
 ) {
     fun login(
+        rawEmail: String,
+        password: RawPassword,
+        request: RequestContext,
+    ): Either<LoginFailure, IssuedSession> =
+        issueSession(rawEmail, password).also { result ->
+            val at = clock.instant()
+            result.fold(
+                { failure ->
+                    when (failure) {
+                        is LoginFailure.UnknownEmail -> {
+                            audit.loginUnknownEmail(failure.enteredEmail, request, at)
+                        }
+
+                        is LoginFailure.WrongPassword -> {
+                            audit.loginWrongPassword(failure.userId.value, request, at)
+                        }
+
+                        is LoginFailure.EmailNotConfirmed -> {
+                            audit.loginEmailNotConfirmed(failure.userId.value, request, at)
+                        }
+                    }
+                },
+                { audit.loggedIn(it.userId.value, request, at) },
+            )
+        }
+
+    private fun issueSession(
         rawEmail: String,
         password: RawPassword,
     ): Either<LoginFailure, IssuedSession> =

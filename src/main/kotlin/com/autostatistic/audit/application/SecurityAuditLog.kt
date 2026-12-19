@@ -1,0 +1,123 @@
+package com.autostatistic.audit.application
+
+import com.autostatistic.audit.domain.SecurityAuditEvent
+import com.autostatistic.shared.domain.RequestContext
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Service
+import java.time.Instant
+import java.util.UUID
+
+interface SecurityAuditRepository {
+    fun insert(event: SecurityAuditEvent)
+
+    fun deleteOlderThan(threshold: Instant): Int
+}
+
+// The per-outcome entry points keep the audit domain inside its own context.
+@Suppress("TooManyFunctions")
+@Service
+class SecurityAuditLog(
+    private val repository: SecurityAuditRepository,
+) {
+    // Fail-open per ADR-0012: the persistence failure must not change the business result.
+    @Suppress("TooGenericExceptionCaught")
+    fun record(event: SecurityAuditEvent) {
+        try {
+            repository.insert(event)
+        } catch (exception: Exception) {
+            logger.error(
+                "Security audit write failed: type={}, outcome={}, error={}",
+                event.type,
+                event.outcome,
+                exception.javaClass.simpleName,
+            )
+        }
+    }
+
+    fun registered(
+        userId: UUID,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.registered(userId, request, at))
+
+    fun emailAlreadyRegistered(
+        userId: UUID,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.emailAlreadyRegistered(userId, request, at))
+
+    fun emailConfirmed(
+        userId: UUID,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.emailConfirmed(userId, request, at))
+
+    fun confirmationInvalidToken(
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.confirmationInvalidToken(request, at))
+
+    fun confirmationTokenAlreadyUsed(
+        userId: UUID,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.confirmationTokenAlreadyUsed(userId, request, at))
+
+    fun confirmationTokenExpired(
+        userId: UUID,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.confirmationTokenExpired(userId, request, at))
+
+    fun confirmationResent(
+        userId: UUID,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.confirmationResent(userId, request, at))
+
+    fun resendAlreadyConfirmed(
+        userId: UUID,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.resendAlreadyConfirmed(userId, request, at))
+
+    fun resendUnknownEmail(
+        enteredEmail: String,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.resendUnknownEmail(enteredEmail, request, at))
+
+    fun loggedIn(
+        userId: UUID,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.loggedIn(userId, request, at))
+
+    fun loginWrongPassword(
+        userId: UUID,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.loginWrongPassword(userId, request, at))
+
+    fun loginEmailNotConfirmed(
+        userId: UUID,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.loginEmailNotConfirmed(userId, request, at))
+
+    fun loginUnknownEmail(
+        enteredEmail: String,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.loginUnknownEmail(enteredEmail, request, at))
+
+    fun loggedOut(
+        userId: UUID,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.loggedOut(userId, request, at))
+
+    private companion object {
+        val logger = LoggerFactory.getLogger(SecurityAuditLog::class.java)
+    }
+}

@@ -13,6 +13,7 @@ import com.autostatistic.account.domain.RegistrationOutcome
 import com.autostatistic.account.domain.User
 import com.autostatistic.account.domain.UserId
 import com.autostatistic.account.domain.ValidPassword
+import com.autostatistic.audit.application.SecurityAuditLog
 import com.autostatistic.legal.application.LegalDocumentQueries
 import com.autostatistic.legal.domain.LegalDocumentVersionId
 import com.autostatistic.mail.application.EmailSender
@@ -56,6 +57,7 @@ class RegisterUser(
     private val emails: AccountEmails,
     private val emailSender: EmailSender,
     private val clock: Clock,
+    private val audit: SecurityAuditLog,
 ) {
     fun register(command: RegistrationCommand): Either<RegistrationError, RegistrationOutcome> =
         either {
@@ -85,8 +87,15 @@ class RegisterUser(
                 }
             emailSender.send(message).onLeft { logger.warn("Registration email not delivered: kind={}", message.kind) }
             when (effect) {
-                is RegistrationEffect.NewAccount -> RegistrationOutcome.Registered(user.id)
-                is RegistrationEffect.ExistingAccount -> RegistrationOutcome.EmailAlreadyRegistered(effect.id)
+                is RegistrationEffect.NewAccount -> {
+                    audit.registered(user.id.value, command.request, clock.instant())
+                    RegistrationOutcome.Registered(user.id)
+                }
+
+                is RegistrationEffect.ExistingAccount -> {
+                    audit.emailAlreadyRegistered(effect.id.value, command.request, clock.instant())
+                    RegistrationOutcome.EmailAlreadyRegistered(effect.id)
+                }
             }
         }
 

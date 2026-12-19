@@ -32,7 +32,9 @@ import com.autostatistic.shared.api.ProblemDetailSchema
 import com.autostatistic.shared.api.ValidationProblemDetailSchema
 import com.autostatistic.shared.domain.EmailAddress
 import com.autostatistic.shared.domain.EmailAddressError
+import com.autostatistic.shared.domain.RequestContext
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.ExampleObject
 import io.swagger.v3.oas.annotations.media.Schema
@@ -105,11 +107,12 @@ class EmailConfirmationController(
             content = [Content(examples = [ExampleObject(value = """{"token":"$TOKEN_EXAMPLE"}""")])],
         )
         request: ConfirmEmailRequest,
+        @Parameter(hidden = true) context: RequestContext,
     ): ResponseEntity<*> {
         val token =
             request.token?.takeUnless(String::isBlank)
                 ?: return validation(FieldError("token", "REQUIRED", TOKEN_REQUIRED))
-        return confirmation.confirm(token).fold(
+        return confirmation.confirm(token, context).fold(
             { error -> ResponseEntity.of(error.toProblem()).build() },
             { ResponseEntity.ok(MessageResponse(CONFIRMED)) },
         )
@@ -154,11 +157,12 @@ class EmailConfirmationController(
             content = [Content(examples = [ExampleObject(value = """{"email":"$EMAIL_EXAMPLE"}""")])],
         )
         request: ResendConfirmationRequest,
+        @Parameter(hidden = true) context: RequestContext,
     ): ResponseEntity<*> =
         EmailAddress.parse(request.email.orEmpty()).fold(
             { validation(it.toFieldError()) },
             {
-                resendConfirmation.resend(it)
+                resendConfirmation.resend(it, request.email.orEmpty(), context)
                 ResponseEntity.accepted().body(MessageResponse(RESEND_ACCEPTED))
             },
         )
