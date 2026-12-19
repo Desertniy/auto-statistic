@@ -21,6 +21,15 @@ import java.util.UUID
 class JdbcUserRepository(
     private val jdbc: JdbcClient,
 ) : UserRepository {
+    override fun findById(id: UserId): User? =
+        jdbc
+            .sql(
+                "SELECT id, email, display_name, password_hash, email_confirmed_at, created_at FROM app_user WHERE id = :id",
+            ).param("id", id.value)
+            .query { result, _ -> result.toUser() }
+            .optional()
+            .orElse(null)
+
     override fun findByEmail(email: EmailAddress): User? = findByEmail(email, SELECT_BY_EMAIL)
 
     override fun findByEmailForUpdate(email: EmailAddress): User? = findByEmail(email, "$SELECT_BY_EMAIL FOR UPDATE")

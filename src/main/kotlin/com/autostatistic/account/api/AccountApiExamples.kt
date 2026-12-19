@@ -16,6 +16,13 @@ internal object AccountApiExamples {
     const val RESEND_PATH = "$CONFIRM_PATH/resend"
     const val TOKEN_EXAMPLE = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     const val EMAIL_EXAMPLE = "user@example.com"
+    const val INVALID_CREDENTIALS = "invalid-credentials"
+    const val EMAIL_NOT_CONFIRMED = "email-not-confirmed"
+    const val LOGIN_DENIED_TITLE = "Ошибка входа"
+    const val LOGIN_DENIED_DETAIL = "Неверный email или пароль"
+    const val LOGIN_UNCONFIRMED_TITLE = "Email не подтверждён"
+    const val LOGIN_UNCONFIRMED_DETAIL =
+        "Подтвердите email по ссылке из письма. Если письма нет — запросите его повторно"
 
     private const val PROBLEM_URN = "urn:auto-statistic:problem:"
     private const val VALIDATION = "validation-failed"
@@ -50,5 +57,24 @@ internal object AccountApiExamples {
     const val RESEND_MALFORMED_EXAMPLE = """
         {"type":"about:blank","title":"Bad Request","status":400,
         "detail":"Failed to read request","instance":"$RESEND_PATH"}
+    """
+    const val LOGIN_REQUEST = """{"email":"$EMAIL_EXAMPLE","password":"пример парольной фразы"}"""
+    const val LOGIN_VALIDATION_EXAMPLE = """
+        $VALIDATION_HEADER "instance":"/api/v1/auth/login",
+        "errors":[{"field":"email","code":"REQUIRED","message":"Укажите email"},
+        {"field":"password","code":"REQUIRED","message":"Укажите пароль"}]}
+    """
+    const val LOGIN_MALFORMED_EXAMPLE = """
+        {"type":"about:blank","title":"Bad Request","status":400,
+        "detail":"Failed to read request","instance":"/api/v1/auth/login"}
+    """
+    const val LOGIN_DENIED = """
+        {"type":"${PROBLEM_URN}$INVALID_CREDENTIALS","title":"$LOGIN_DENIED_TITLE","status":401,
+        "detail":"$LOGIN_DENIED_DETAIL","instance":"/api/v1/auth/login","code":"$INVALID_CREDENTIALS"}
+    """
+    const val LOGIN_UNCONFIRMED = """
+        {"type":"${PROBLEM_URN}$EMAIL_NOT_CONFIRMED","title":"$LOGIN_UNCONFIRMED_TITLE","status":403,
+        "detail":"$LOGIN_UNCONFIRMED_DETAIL","instance":"/api/v1/auth/login","code":"$EMAIL_NOT_CONFIRMED",
+        "resendConfirmationPath":"$RESEND_PATH"}
     """
 }

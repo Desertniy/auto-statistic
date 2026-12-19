@@ -15,6 +15,8 @@ data object EmailTaken
 interface UserRepository {
     fun findByEmail(email: EmailAddress): User?
 
+    fun findById(id: UserId): User?
+
     fun insert(user: User): Either<EmailTaken, Unit>
 
     fun findByEmailForUpdate(email: EmailAddress): User?

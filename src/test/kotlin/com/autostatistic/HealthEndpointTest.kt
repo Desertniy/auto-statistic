@@ -46,21 +46,21 @@ class HealthEndpointTest(
             result.responseBody.shouldNotBeNull()["status"] shouldBe "UP"
         }
 
-        test("unknown path returns 404 problem detail and application keeps running") {
+        test("anonymous request to unknown path returns 401 and health remains public") {
             val result = get("/does-not-exist")
 
-            result.status.value() shouldBe HttpStatus.NOT_FOUND.value()
+            result.status.value() shouldBe HttpStatus.UNAUTHORIZED.value()
             result.responseHeaders.contentType
                 .shouldNotBeNull()
                 .isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON) shouldBe true
-            result.responseBody.shouldNotBeNull()["status"] shouldBe HttpStatus.NOT_FOUND.value()
+            result.responseBody.shouldNotBeNull()["status"] shouldBe HttpStatus.UNAUTHORIZED.value()
 
             // приложение продолжает работать
             get("/actuator/health").status.value() shouldBe HttpStatus.OK.value()
         }
 
-        test("actuator endpoints other than health are not exposed") {
-            get("/actuator/env").status.value() shouldBe HttpStatus.NOT_FOUND.value()
+        test("actuator env is unavailable to anonymous clients") {
+            get("/actuator/env").status.value() shouldBe HttpStatus.UNAUTHORIZED.value()
         }
 
         test("health endpoint exposes component statuses without details") {
@@ -74,10 +74,11 @@ class HealthEndpointTest(
             }
         }
 
-        test("404 problem detail contains title and instance without internal error data") {
+        test("401 problem detail contains title and instance without internal error data") {
             val body = get("/does-not-exist").responseBody.shouldNotBeNull()
 
-            body["title"] shouldBe "Not Found"
+            body["title"] shouldBe "Требуется вход"
+            body["code"] shouldBe "unauthenticated"
             body["instance"] shouldBe "/does-not-exist"
             body.keys shouldNotContain "trace"
             body.keys shouldNotContain "exception"

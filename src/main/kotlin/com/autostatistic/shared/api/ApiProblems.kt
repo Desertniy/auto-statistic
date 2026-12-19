@@ -13,6 +13,9 @@ import java.net.URI
 object ApiProblems {
     private const val TYPE_PREFIX = "urn:auto-statistic:problem:"
 
+    fun unauthenticated(): ProblemDetail =
+        problem(HttpStatus.UNAUTHORIZED, "unauthenticated", "Требуется вход", "Войдите, чтобы продолжить")
+
     fun validation(errors: NonEmptyList<FieldError>): ProblemDetail =
         problem(HttpStatus.BAD_REQUEST, "validation-failed", "Некорректные данные", "Проверьте поля запроса").apply {
             setProperty("errors", errors.toList())
