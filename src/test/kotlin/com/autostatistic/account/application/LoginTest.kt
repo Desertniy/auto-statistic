@@ -1,0 +1,149 @@
+package com.autostatistic.account.application
+
+import com.autostatistic.account.domain.AuthSession
+import com.autostatistic.account.domain.LoginFailure
+import com.autostatistic.account.domain.PasswordHash
+import com.autostatistic.account.domain.PasswordHasher
+import com.autostatistic.account.domain.RawPassword
+import com.autostatistic.account.domain.SessionId
+import com.autostatistic.account.domain.User
+import com.autostatistic.account.domain.UserId
+import com.autostatistic.account.domain.ValidPassword
+import com.autostatistic.shared.domain.EmailAddress
+import com.autostatistic.shared.domain.SecretToken
+import com.autostatistic.shared.domain.TokenHash
+import io.kotest.assertions.arrow.core.shouldBeLeft
+import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.UUID
+
+class LoginTest :
+    FunSpec({
+        val time = Instant.parse("2026-12-19T12:00:00Z")
+        val email = "owner@example.com"
+        val tester =
+            User(
+                id = UserId(UUID.randomUUID()),
+                email = EmailAddress.parse(email).getOrNull().shouldNotBeNull(),
+                displayName = null,
+                passwordHash = PasswordHash("fixture"),
+                emailConfirmedAt = time,
+                createdAt = time,
+            )
+
+        fun loginWith(
+            user: User?,
+            hasher: CountingHasher,
+            sessions: RecordingSessions,
+        ): Login =
+            Login(
+                LookupUsers(user),
+                hasher,
+                { SecretToken(FIXTURE_TOKEN) },
+                sessions,
+                Clock.fixed(time, ZoneOffset.UTC),
+            )
+
+        test("unknown and malformed emails perform exactly one dummy password check") {
+            listOf("incorrect-email", "absent@example.com").forEach { raw ->
+                val hasher = CountingHasher()
+                val sessions = RecordingSessions()
+                loginWith(tester, hasher, sessions)
+                    .login(raw, RawPassword("wrong"))
+                    .shouldBeLeft(LoginFailure.UnknownEmail(raw))
+                hasher.checks shouldBe listOf(Check.DUMMY)
+                sessions.inserted.size shouldBe 0
+            }
+        }
+
+        test("performs a single real check and rejects a wrong password for either confirmation state") {
+            listOf(tester, tester.copy(emailConfirmedAt = null)).forEach { user ->
+                val hasher = CountingHasher()
+                val sessions = RecordingSessions()
+                loginWith(user, hasher, sessions)
+                    .login(email, RawPassword("wrong"))
+                    .shouldBeLeft(LoginFailure.WrongPassword(tester.id))
+                hasher.checks shouldBe listOf(Check.REAL)
+                sessions.inserted.size shouldBe 0
+            }
+        }
+
+        test("checks the password before deciding whether email needs confirmation") {
+            val hasher = CountingHasher()
+            val sessions = RecordingSessions()
+            loginWith(tester.copy(emailConfirmedAt = null), hasher, sessions)
+                .login(email, RawPassword("correct"))
+                .shouldBeLeft(LoginFailure.EmailNotConfirmed(tester.id))
+            hasher.checks shouldBe listOf(Check.REAL)
+            sessions.inserted.size shouldBe 0
+        }
+
+        test("a successful login performs one check and persists only a token hash") {
+            val hasher = CountingHasher()
+            val sessions = RecordingSessions()
+            val issued = loginWith(tester, hasher, sessions).login(email, RawPassword("correct")).shouldBeRight()
+            hasher.checks shouldBe listOf(Check.REAL)
+            sessions.inserted shouldBe listOf(AuthSession(issued.id, tester.id, issued.token.hash(), time))
+        }
+    })
+
+private const val FIXTURE_TOKEN = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+private enum class Check { DUMMY, REAL }
+
+private class CountingHasher : PasswordHasher {
+    val checks = mutableListOf<Check>()
+
+    override fun hash(password: ValidPassword): PasswordHash = error("Not used")
+
+    override fun matches(
+        password: RawPassword,
+        hash: PasswordHash,
+    ): Boolean {
+        checks += Check.REAL
+        return password.value == "correct"
+    }
+
+    override fun matchesDummy(password: RawPassword) {
+        checks += Check.DUMMY
+    }
+}
+
+private class LookupUsers(
+    private val user: User?,
+) : UserRepository {
+    override fun findByEmail(email: EmailAddress): User? = user?.takeIf { it.email == email }
+
+    override fun findById(id: UserId): User? = error("Not used")
+
+    override fun insert(user: User) = error("Not used")
+
+    override fun findByEmailForUpdate(email: EmailAddress): User? = error("Not used")
+
+    override fun lockByVerificationToken(hash: TokenHash): Boolean = error("Not used")
+
+    override fun confirmEmail(
+        userId: UserId,
+        at: Instant,
+    ): Unit = error("Not used")
+}
+
+private class RecordingSessions : AuthSessionRepository {
+    val inserted = mutableListOf<AuthSession>()
+
+    override fun insert(session: AuthSession) {
+        inserted += session
+    }
+
+    override fun findActiveByHash(hash: TokenHash) = error("Not used")
+
+    override fun revoke(
+        id: SessionId,
+        at: Instant,
+    ): Unit = error("Not used")
+}

@@ -24,7 +24,7 @@ class OpenApiDisabledByDefaultTest(
                             path,
                         ).exchange()
                         .expectStatus()
-                        .isNotFound
+                        .isUnauthorized
                         .returnResult(String::class.java)
                 response.responseBody.orEmpty() shouldNotContain "openapi:"
                 response.responseBody.orEmpty() shouldNotContain "\"openapi\""

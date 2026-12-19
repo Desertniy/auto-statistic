@@ -1,16 +1,19 @@
 package com.autostatistic.shared.api
 
+import com.autostatistic.account.infrastructure.security.PublicEndpoints
 import io.kotest.assertions.fail
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT
 import org.springframework.test.web.servlet.client.RestTestClient
+import tools.jackson.databind.json.JsonMapper
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -19,6 +22,7 @@ import java.nio.file.Path
 @ApplyExtension(SpringExtension::class)
 class OpenApiSpecificationTest(
     client: RestTestClient,
+    json: JsonMapper,
 ) : FunSpec({
         test("the generated OpenAPI describes implemented operations and matches the checked-in YAML") {
             val response =
@@ -36,12 +40,38 @@ class OpenApiSpecificationTest(
             generated shouldContain "operationId: register"
             generated shouldContain "operationId: confirmEmail"
             generated shouldContain "operationId: resendEmailConfirmation"
+            generated shouldContain "operationId: login"
+            generated shouldContain "operationId: logout"
+            generated shouldContain "operationId: getCurrentAccount"
             generated shouldContain "version: v1"
             generated shouldContain "url: /"
             generated shouldNotContain "/actuator"
 
             val path = Path.of(System.getProperty("openapi.spec.path") ?: fail("Run OpenAPI verification via Gradle"))
             checkOrUpdateSpec(path, generated)
+        }
+
+        test("generated security matches the allowlist and uses the reusable unauthenticated response") {
+            val response =
+                client
+                    .get()
+                    .uri("/v3/api-docs")
+                    .exchange()
+                    .returnResult(String::class.java)
+            response.status.value() shouldBe 200
+            val spec = json.readTree(response.responseBody.shouldNotBeNull())
+            spec.at("/components/securitySchemes/bearerAuth/scheme").asString() shouldBe "bearer"
+            spec.path("paths").properties().forEach { (path, operations) ->
+                operations.properties().filter { it.value.has("operationId") }.forEach { (_, operation) ->
+                    if (PublicEndpoints.matches(path)) {
+                        operation.has("security") shouldBe false
+                    } else {
+                        operation.path("security").path(0).has("bearerAuth") shouldBe true
+                        operation.at("/responses/401/\$ref").asString() shouldBe
+                            "#/components/responses/Unauthenticated"
+                    }
+                }
+            }
         }
     })
 
