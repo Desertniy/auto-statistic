@@ -9,3 +9,8 @@ app:
     mode: stub # письма не уходят наружу, в лог — только факт отправки (Mailpit для режима smtp — см. README)
   web:
     base-url: http://localhost:3000
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true # http://localhost:8080/swagger-ui.html

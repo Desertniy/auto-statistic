@@ -34,6 +34,11 @@
   сразу перестают приниматься, хотя срок их жизни не истёк, а вторая сессия продолжает работать.
 - [ ] AC-7: Given учётные данные сессии, When просмотрены ответы и логи, Then учётные данные не передаются в URL
   и не пишутся в логи.
+- [ ] AC-8 (спецификация API для frontend; добавлен architect 2026-11-08 по требованию пользователя): Given задача
+  реализована, When frontend открывает `docs/api/openapi.yaml`, Then в нём описаны вход, выход и «кто я» (запросы, ответы,
+  ошибки `validation-failed`, `invalid-credentials`, `email-not-confirmed`, `unauthenticated` с примерами), способ передачи
+  учётных данных сессии (bearer-токен в заголовке `Authorization`) и то, какие операции требуют входа: у каждой из них
+  указан ответ «не аутентифицирован», у публичных — нет. Сборка проходит, то есть файл соответствует коду.
 
 ## Открытые вопросы
 - (нет)
@@ -84,6 +89,43 @@
     - `AccountController.me(@AuthenticationPrincipal principal)` ⇒ `GET /api/v1/account/me` ⇒ `200 {"email", "name"}`.
 - **API-контракт:** architecture.md, раздел «API». Токен — только в теле ответа на вход и в заголовке `Authorization`,
   никогда в URL или query.
+- **Спецификация OpenAPI (доработка плана 2026-11-08, AC-8)** — [ADR-0013](../../architecture/adr/ADR-0013-openapi-spec-code-first.md),
+  п. 5–6, conventions.md «API-спецификация (OpenAPI)», architecture.md «Спецификация OpenAPI». Инфраструктура — из T04.
+  - **Единый список публичных путей:** `account.infrastructure.security.PublicEndpoints` — `object` с `val patterns: List<String>`
+    (пути из architecture.md, «Публичные пути») и `val documentationPatterns` (`/v3/api-docs`, `/v3/api-docs/**`,
+    `/v3/api-docs.yaml`, `/swagger-ui.html`, `/swagger-ui/**`). `SecurityConfiguration` берёт `permitAll` из `patterns`, а
+    `documentationPatterns` добавляет **только** при `springdoc.api-docs.enabled=true` (`Environment.getProperty(…, Boolean::class.java,
+    false)` при построении цепочки; это не бизнес-конфигурация, `@ConfigurationProperties` не заводится).
+  - **Схема аутентификации:** в `shared.api.OpenApiConfiguration` — `components.securitySchemes["bearerAuth"]` (`type: http`,
+    `scheme: bearer`, `bearerFormat: opaque`, `description: "Токен из POST /api/v1/auth/login (поле accessToken), заголовок
+    Authorization: Bearer <token>. Действует до выхода."`) и `components.responses["Unauthenticated"]` (`401`,
+    `application/problem+json`, схема `ProblemDetail`, пример `unauthenticated` с `title`/`detail` из таблицы кодов, заголовок
+    `WWW-Authenticate: Bearer`).
+  - **`SecuredOperationsOpenApiCustomizer`** (`account.infrastructure.security`, `@Component`, `OpenApiCustomizer`): для каждой
+    операции, путь которой **не** совпадает ни с одним шаблоном `PublicEndpoints.patterns` (сопоставление `PathPatternParser`,
+    как у Spring Security MVC), добавляет `security: [{bearerAuth: []}]` и ответ `401` `$ref: '#/components/responses/Unauthenticated'`
+    (если не задан явно). Публичным операциям ничего не добавляет. Ручная разметка `@SecurityRequirement` на контроллерах не
+    используется. Зависимость `shared.api` → `account` не возникает: кастомайзер живёт в `account`.
+  - **Операции** (тег `auth` / `account`, примеры — `AccountApiExamples`):
+    - `login` — `LoginRequest` (`email`, `password` обязательны), `200 LoginResponse` (`accessToken` — фиктивный пример,
+      `tokenType: "Bearer"`), `400` (`validation-failed` + битый JSON), `401 invalid-credentials`, `403 email-not-confirmed` —
+      схема `ProblemDetail` + свойство `resendConfirmationPath` (отдельная схема `EmailNotConfirmedProblemDetail` `allOf
+      ProblemDetail` с обязательным `resendConfirmationPath`, пример со значением `/api/v1/auth/email-confirmation/resend`);
+      в `description` — «ответ 401 одинаков для неизвестного email и неверного пароля»;
+    - `logout` — `204` без тела; `401` добавляет кастомайзер;
+    - `getCurrentAccount` (`GET /api/v1/account/me`, `AccountController`) — `200 CurrentAccountResponse(email: String, name: String?)`
+      (`name` — nullable в схеме); `401` — кастомайзер.
+  - Регенерировать `docs/api/openapi.yaml`; в diff ожидаются: три операции, `securitySchemes.bearerAuth`, `responses.Unauthenticated`,
+    у `logout`/`getCurrentAccount` — `security` и `401`; у публичных операций (legal, register, confirm, resend, login) `security`
+    отсутствует.
+  - **Тесты:**
+    - `OpenApiSpecificationTest` — ожидаемые операции дополняются `login`, `logout`, `getCurrentAccount`; проверка по
+      сгенерированному документу: у `logout` и `getCurrentAccount` есть `bearerAuth` и `401`, у всех операций, чей путь входит в
+      `PublicEndpoints.patterns`, — нет `security`; `components.securitySchemes.bearerAuth.scheme = bearer`;
+    - `SecuredOperationsOpenApiCustomizerTest` (unit, без Spring): на ручном `OpenAPI` с публичным и непубличным путём —
+      требование и `401` только у непубличного; явный `401` не перезаписывается;
+    - `OpenApiDisabledByDefaultTest` (из T04) — ожидание меняется с `404` на `401 unauthenticated` (документация выключена ⇒
+      пути не публичные); в `OpenApiSpecificationTest` (документация включена) `/v3/api-docs.yaml` доступен без токена.
 - **Модель данных / миграции:** `V004__auth_session.sql` — `auth_session (id uuid PK, user_id uuid NOT NULL REFERENCES app_user,
   token_hash varchar(64) NOT NULL UNIQUE, created_at timestamptz NOT NULL, revoked_at timestamptz NULL)`.
 - **Изменения тестов F-001:** `HealthEndpointTest` — «unknown path returns 404» ⇒ без входа `401 unauthenticated`
@@ -111,9 +153,28 @@
 - **Риски:** глобальное изменение поведения — все будущие эндпоинты закрыты по умолчанию (это и нужно); тест времени AC-2
   может быть нестабилен на медленном CI — порог «в 2 раза» и медианы, а не единичные замеры; CORS не настраивается (F-011/T01),
   поэтому веб-клиент с другого домена до F-011 не сможет вызвать API из браузера — для F-002 не требуется.
+  OpenAPI: кастомайзер и `SecurityConfiguration` обязаны читать один `PublicEndpoints` — иначе спецификация покажет неверную
+  защиту; сопоставление путей в кастомайзере (`PathPatternParser`) должно давать тот же результат, что матчер Spring Security
+  (проверяется `OpenApiSpecificationTest` для всех путей файла).
 
 <!-- ============ tech-lead ============ -->
 ## Ревью плана
+### Круг 2 (доработка под ADR-0013, 2026-11-08)
+- Вердикт: **READY**
+- AC-8 проверяем: операции, `bearerAuth`, `401` только у защищённых — проверяется по сгенерированному документу. Решение
+  с единым `PublicEndpoints` для `SecurityConfiguration` и `SecuredOperationsOpenApiCustomizer` верное (один источник правды,
+  нет зависимости `shared.api` → `account`); пути документации публичны только при включённой документации — правильно.
+- Замечания (учесть при реализации):
+  - [minor] Публичные пути в architecture.md не зависят от метода (`permitAll`, любой метод). Если при реализации правило станет
+    метод-зависимым, кастомайзер должен сравнивать и метод операции — иначе спецификация покажет неверную защиту. В
+    `SecuredOperationsOpenApiCustomizerTest` покрыть шаблон `/**` против шаблонного пути OpenAPI (`/api/v1/legal-documents/{versionId}`).
+  - [minor] `springdoc.api-docs.enabled` в `SecurityConfiguration` читается с умолчанием `false` — сознательно противоположно
+    умолчанию springdoc (`true`): при удалении строки из `application.yaml` документация станет `401`, а не открытой. Оставить
+    комментарий-причину в коде.
+  - [minor] Повторный `updateOpenApiSpec` без изменений кода не меняет файл (порядок `security`/`responses` после кастомайзера
+    стабилен) — проверить и зафиксировать в «Реализации».
+
+### Круг 1
 - Вердикт: **READY**
 - Декомпозиция и AC: AC-1…AC-7 покрыты; выравнивание времени проверено и детерминированно (счётчик в фейке), и по HTTP
   (медианы, порог ×2); фильтр не регистрируется дважды; изменения тестов F-001 описаны. Соответствует ADR-0009/0010.
@@ -161,3 +222,5 @@
 | 2026-10-24 | product-manager | — → DRAFT | Задача создана при декомпозиции MVP (PRD, раздел 12) |
 | 2026-11-08 | architect | DRAFT → PLAN_REVIEW | Технический план: Spring Security, непрозрачный bearer-токен серверной сессии в auth_session (V004, ADR-0009), выравнивание времени входа, правки тестов F-001 (401 вместо 404 без входа) |
 | 2026-11-08 | tech-lead | PLAN_REVIEW → READY | Ревью плана: READY; обязательные дополнения при реализации — тест перезапуска (AC-6 фичи), исключение UserDetailsServiceAutoConfiguration; 3 minor |
+| 2026-11-08 | architect | READY → PLAN_REVIEW | Доработка плана по новому требованию пользователя (ADR-0013): `login`/`logout`/`getCurrentAccount` в `docs/api/openapi.yaml`, схема `bearerAuth` и ответ `Unauthenticated` (401) в компонентах; требование `bearerAuth` и `401` проставляет `SecuredOperationsOpenApiCustomizer` по общему с `SecurityConfiguration` списку `PublicEndpoints`; пути документации публичны только при `springdoc.api-docs.enabled=true`; добавлен AC-8 (продуктовое — прямое требование пользователя); остальной план не менялся |
+| 2026-11-08 | tech-lead | PLAN_REVIEW → READY | Повторное ревью плана (ADR-0013): READY; AC-8, `bearerAuth`, `Unauthenticated`, `SecuredOperationsOpenApiCustomizer` по общему `PublicEndpoints`, условная публичность путей документации согласованы; 3 minor (метод в сопоставлении, умолчание enabled=false с комментарием, идемпотентность регенерации) |

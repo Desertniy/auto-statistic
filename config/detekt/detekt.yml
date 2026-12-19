@@ -13,3 +13,5 @@ style:
         reason: 'Use Kotest assertions (ADR-0005).'
       - value: 'kotlin.test.*'
         reason: 'Use Kotest assertions (ADR-0005).'
+      - value: 'jakarta.validation.*'
+        reason: 'Use Arrow for validation (ADR-0008).'

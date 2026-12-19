@@ -4,7 +4,7 @@
 |--------|------------|
 | Автор  | architect  |
 | Дата   | 2026-11-08 |
-| ADR    | [ADR-0007](../../architecture/adr/ADR-0007-postgresql-flyway-jdbcclient.md) хранилище, [ADR-0008](../../architecture/adr/ADR-0008-arrow-errors-as-values.md) ошибки/транзакции/формат ошибок API, [ADR-0009](../../architecture/adr/ADR-0009-auth-opaque-bearer-sessions.md) сессии, [ADR-0010](../../architecture/adr/ADR-0010-password-hashing-argon2id.md) пароли, [ADR-0011](../../architecture/adr/ADR-0011-email-smtp-stub.md) почта, [ADR-0012](../../architecture/adr/ADR-0012-security-audit-log.md) аудит |
+| ADR    | [ADR-0007](../../architecture/adr/ADR-0007-postgresql-flyway-jdbcclient.md) хранилище, [ADR-0008](../../architecture/adr/ADR-0008-arrow-errors-as-values.md) ошибки/транзакции/формат ошибок API, [ADR-0009](../../architecture/adr/ADR-0009-auth-opaque-bearer-sessions.md) сессии, [ADR-0010](../../architecture/adr/ADR-0010-password-hashing-argon2id.md) пароли, [ADR-0011](../../architecture/adr/ADR-0011-email-smtp-stub.md) почта, [ADR-0012](../../architecture/adr/ADR-0012-security-audit-log.md) аудит, [ADR-0013](../../architecture/adr/ADR-0013-openapi-spec-code-first.md) спецификация OpenAPI |
 
 ## Контекст
 Первая фича с данными и первая доменная логика. Пользователь регистрируется по email/паролю с согласием на обработку
@@ -15,6 +15,11 @@
 тесты F-001 (`HealthEndpointTest`, `AutoStatisticApplicationTest` — проверяет **отсутствие** `DataSource`,
 `PortInUseTest`, `ServerPortOverrideTest`, `BuildSmokeTest`). F-012/T02 (`/actuator/info`) ещё не слита — F-002 должна
 корректно работать в обоих состояниях (путь `/actuator/info` заранее публичный).
+
+Обновление 2026-11-08 (после слияния T01–T03, main 1.0.7): реализованы хранилище (T01), `legal` с публичным API документов
+(T02), `mail` и `shared` (`EmailAddress`, `ApiProblems`, `WebLinks`, `ClockConfiguration`, T03). Новое требование
+пользователя — файл спецификации OpenAPI для frontend, сверяемый с кодом при сборке (ADR-0013, раздел «Спецификация
+OpenAPI» ниже); вводится в T04, T05–T06 дополняют файл своими эндпоинтами.
 
 Ограничения: Kotlin 2.3.21 / Boot 4.1.2 / Kotest 6.2.6 (ADR-0001..0005); ПДн в РФ (FR-PD-1, требование к эксплуатации);
 домен, отправитель и юридические тексты не известны (PRD O1–O3) — только конфигурация и заглушки; сроки сессий,
@@ -76,7 +81,8 @@ com.autostatistic
 │   ├── domain/        EmailAddress (+ EmailAddressError), IpAddress, UserAgent, RequestContext,
 │   │                  SecretToken, TokenHash
 │   ├── application/   TransactionRunner, SecretTokenGenerator (порт)
-│   ├── api/           ApiProblems, RequestContextArgumentResolver, SharedWebMvcConfiguration
+│   ├── api/           ApiProblems, RequestContextArgumentResolver, SharedWebMvcConfiguration,
+│   │                  OpenApiConfiguration, ProblemDetailSchema, ValidationProblemDetailSchema, FieldError (T04)
 │   └── infrastructure/ ClockConfiguration, TransactionConfiguration, SecureRandomTokenGenerator,
 │                      WebProperties (app.web.*), WebLinks
 ├── legal/                          ← T02: версии политики и согласия
@@ -158,6 +164,82 @@ com.autostatistic
 | `email-not-confirmed` | 403 | Email не подтверждён | Подтвердите email по ссылке из письма. Если письма нет — запросите его повторно |
 | `unauthenticated` | 401 | Требуется вход | Войдите, чтобы продолжить |
 
+## Спецификация OpenAPI
+Решение — [ADR-0013](../../architecture/adr/ADR-0013-openapi-spec-code-first.md); правила — `conventions.md`,
+«API-спецификация (OpenAPI)». Таблицы выше (API, коды полей, коды ProblemDetail) — источник для аннотаций; сгенерированный
+файл `docs/api/openapi.yaml` должен им соответствовать (проверяет ревью).
+
+```mermaid
+flowchart LR
+  C[Контроллеры и DTO api\n+ аннотации OpenAPI] --> SD[springdoc 3.2.0\nGET /v3/api-docs.yaml]
+  CFG[shared.api.OpenApiConfiguration\ninfo v1, servers /, схемы ProblemDetail] --> SD
+  CUS[account...security\nSecuredOperationsOpenApiCustomizer - T06] --> SD
+  SD --> T{OpenApiSpecificationTest\nв ./gradlew build}
+  F[(docs/api/openapi.yaml\nв git)] --> T
+  T -->|совпадает| OK[зелёная сборка]
+  T -->|расходится / нет файла| FAIL[красная сборка +\nподсказка: ./gradlew updateOpenApiSpec]
+  U[./gradlew updateOpenApiSpec] -->|перезаписывает| F
+  F -->|из main| FE[frontend]
+```
+
+**Компоненты (вводятся в T04):**
+- Зависимость `org.springdoc:springdoc-openapi-starter-webmvc-ui` (версия `springdoc = "3.2.0"` в каталоге) с исключением
+  `org.springframework.boot:spring-boot-validation`; detekt `ForbiddenImport` для `jakarta.validation.*`.
+- `application.yaml`:
+  ```yaml
+  springdoc:
+    api-docs:
+      enabled: false          # включается профилем local и в OpenApiSpecificationTest
+      version: openapi_3_1
+    swagger-ui:
+      enabled: false
+    show-actuator: false
+    writer-with-order-by-keys: true
+    default-produces-media-type: application/json
+  ```
+  `application-local.yaml`: `springdoc.api-docs.enabled: true`, `springdoc.swagger-ui.enabled: true`
+  (`http://localhost:8080/swagger-ui.html`). В `application-test.yaml` springdoc **не** включается — остальные тесты
+  проверяют эксплуатационное умолчание.
+- `shared.api.OpenApiConfiguration` — `@Bean fun openApi(): OpenAPI`: `info(title = "auto-statistic API", version = "v1",
+  description = <ссылка на формат ошибок ADR-0008>)`, `servers = [Server().url("/")]`. Версия приложения в файл **не** пишется.
+- Схемы ошибок (классы только для документации, в `shared.api`, рядом с `ApiProblems`):
+  - `@Schema(name = "ProblemDetail") ProblemDetailSchema(type: URI, title: String, status: Int, detail: String?, instance: URI?,
+    code: String?)` — `type`, `title`, `status` обязательны;
+  - `@Schema(name = "ValidationProblemDetail", allOf = [ProblemDetailSchema::class]) ValidationProblemDetailSchema(code: String,
+    errors: List<FieldError>)` — `code`, `errors` обязательны;
+  - `FieldError(field, code, message)` — тот же класс, что сериализуется в `errors[]` (T04 создаёт его в `shared.api`),
+    с `@Schema(name = "FieldError")`;
+  - (T06) `EmailNotConfirmedProblemDetail` — `allOf ProblemDetail` + обязательное `resendConfirmationPath` (ответ `403` входа).
+- `OpenApiSpecificationTest` (`src/test/kotlin/com/autostatistic/shared/api/`), Gradle-задача `updateOpenApiSpec`, вход
+  `docs/api/openapi.yaml` задачи `test` — по ADR-0013, п. 4.
+- README: раздел «Спецификация API» — путь файла, команда регенерации, Swagger UI в профиле `local`.
+
+**Состав файла по задачам:**
+
+| Операция (`operationId`) | Метод и путь | Тег | Статусы в спецификации | Безопасность | Задача |
+|--------------------------|--------------|-----|------------------------|--------------|--------|
+| `getCurrentLegalDocuments` | `GET /api/v1/legal-documents/current` | `legal-documents` | `200 CurrentLegalDocumentsResponse` | публичная | T04 (код T02) |
+| `getLegalDocumentVersion` | `GET /api/v1/legal-documents/{versionId}` | `legal-documents` | `200 LegalDocumentResponse`; `404 legal-document-not-found` | публичная | T04 (код T02) |
+| `register` | `POST /api/v1/auth/register` | `auth` | `202 MessageResponse`; `400 validation-failed` (пример с несколькими `errors[]`) / битый JSON | публичная | T04 |
+| `confirmEmail` | `POST /api/v1/auth/email-confirmation` | `auth` | `200 MessageResponse`; `400 validation-failed`, `confirmation-link-invalid`, `confirmation-link-used`, `confirmation-link-expired` | публичная | T05 |
+| `resendEmailConfirmation` | `POST /api/v1/auth/email-confirmation/resend` | `auth` | `202 MessageResponse`; `400 validation-failed` | публичная | T05 |
+| `login` | `POST /api/v1/auth/login` | `auth` | `200 LoginResponse`; `400 validation-failed`; `401 invalid-credentials`; `403 email-not-confirmed` (+ `resendConfirmationPath`) | публичная | T06 |
+| `logout` | `POST /api/v1/auth/logout` | `auth` | `204`; `401 unauthenticated` | `bearerAuth` | T06 |
+| `getCurrentAccount` | `GET /api/v1/account/me` | `account` | `200 CurrentAccountResponse`; `401 unauthenticated` | `bearerAuth` | T06 |
+
+- `MessageResponse(message: String)` (`account.api`, T04) — одна схема для всех ответов «только сообщение» (`register`,
+  `confirmEmail`, `resendEmailConfirmation`), чтобы frontend не получал три одинаковых типа.
+- `GET /actuator/health` (и `/actuator/info`) в спецификацию **не входят** (`show-actuator: false`, ADR-0013, п. 5):
+  эксплуатационный контракт Spring Boot, не API веб-интерфейса.
+- Схема аутентификации (T06): `components.securitySchemes.bearerAuth` (`http`, `bearer`, `bearerFormat: opaque`,
+  описание «токен из `POST /api/v1/auth/login`, заголовок `Authorization: Bearer <token>`»); ответ
+  `components.responses.Unauthenticated` (`401`, `application/problem+json`, пример `unauthenticated`) и требование
+  `bearerAuth` проставляет всем операциям вне списка публичных путей `SecuredOperationsOpenApiCustomizer`
+  (`account.infrastructure.security`), используя тот же объект `PublicEndpoints`, что и `SecurityConfiguration`.
+- Пути документации (`/v3/api-docs`, `/v3/api-docs/**`, `/v3/api-docs.yaml`, `/swagger-ui.html`, `/swagger-ui/**`) — публичные
+  в Spring Security **только** при `springdoc.api-docs.enabled=true` (T06); при выключенной документации — обычное правило
+  «неизвестный путь без входа ⇒ `401`».
+
 ## Модель данных
 Миграции — `src/main/resources/db/migration`. Все `NOT NULL`, если не сказано иное; время — `timestamptz`.
 
@@ -181,16 +263,20 @@ erDiagram
 **`legal_document_version`** (T02)
 | Колонка | Тип | Примечание |
 |---------|-----|------------|
-| `id` | `varchar(64)` PK | идентификатор версии от оператора, `^[a-z0-9][a-z0-9.-]{0,63}$` |
+| `id` | `varchar(64)` PK | идентификатор версии от оператора; `CONSTRAINT legal_document_version_id_format CHECK (id ~ '^[a-z0-9][a-z0-9.-]{0,63}$')` (тот же формат, что `LegalDocumentVersionId.parse`) |
 | `type` | `varchar(32)` | `CHECK (type IN ('PRIVACY_POLICY','PERSONAL_DATA_CONSENT'))` |
 | `effective_from` | `date` | дата вступления в силу |
 | `content` | `text` | текст документа (`CHECK (length(content) > 0)`) |
 | `stub` | `boolean` | признак заглушки |
 | `published_at` | `timestamptz` | когда версия впервые сохранена |
 
-`UNIQUE (type, effective_from)` (индекс заодно обслуживает выбор текущей версии:
-`WHERE type = :type AND effective_from <= :today ORDER BY effective_from DESC LIMIT 1`).
-Триггер `legal_document_version_immutable` (`BEFORE UPDATE OR DELETE … RAISE EXCEPTION`) — опубликованная версия неизменяема.
+`CONSTRAINT legal_document_version_type_effective_from_uk UNIQUE (type, effective_from)` (индекс заодно обслуживает выбор
+текущей версии: `WHERE type = :type AND effective_from <= :today ORDER BY effective_from DESC LIMIT 1`).
+Опубликованная версия неизменяема — функция `legal_document_version_immutable()` (`RAISE EXCEPTION 'legal_document_version is
+immutable'`) и два триггера на ней: строчный `legal_document_version_immutable` (`BEFORE UPDATE OR DELETE … FOR EACH ROW`) и
+операторный `legal_document_version_no_truncate` (`BEFORE TRUNCATE … FOR EACH STATEMENT` — строчный триггер на `TRUNCATE`
+не срабатывает). Синхронизация вставляет версии `INSERT … ON CONFLICT DO NOTHING` без цели (конфликт по `id` или по
+`(type, effective_from)` при одновременном старте экземпляров — не ошибка старта).
 
 **`app_user`** (T04)
 | Колонка | Тип | Примечание |
@@ -232,15 +318,26 @@ legal_document_version`, `consent_version_id varchar(64) FK → legal_document_v
   SHA-256 hex (lowercase); `companion fun parse(raw): SecretToken?` — `^[A-Za-z0-9_-]{43}$`, иначе `null`.
   `TokenHash(value: String)`.
 
-### legal.domain (T02)
-- `LegalDocumentType { PRIVACY_POLICY, PERSONAL_DATA_CONSENT }`, `LegalDocumentVersionId` (value class, smart-конструктор),
-  `LegalDocument(id, type, effectiveFrom: LocalDate, content: String, stub: Boolean)`.
-- `fun currentOf(documents, type, today): LegalDocument?` — максимальная `effectiveFrom ≤ today`.
-- `fun planSync(stored: List<LegalDocument>, configured: List<LegalDocument>): SyncPlan` —
-  `SyncPlan(toInsert: List<LegalDocument>, conflicts: List<SyncConflict>)`;
-  `sealed interface SyncConflict { ChangedPublishedVersion(id, changedFields); DuplicateEffectiveDate(id, type, date); InvalidDefinition(index, reason) }`.
-  Совпадающая с сохранённой версия — ни вставка, ни конфликт.
-- `sealed interface LegalDocumentError { NotFound(id) }`.
+### legal.domain (T02, синхронизировано с кодом в main 1.0.7)
+- `LegalDocumentType { PRIVACY_POLICY, PERSONAL_DATA_CONSENT }`.
+- `LegalDocumentVersionId` (value class, приватный конструктор): `parse(raw: String): Either<InvalidVersionId, LegalDocumentVersionId>`
+  по `^[a-z0-9][a-z0-9.-]{0,63}$` (без trim); `data class InvalidVersionId(raw: String)`.
+- `LegalDocument(id: LegalDocumentVersionId, type, effectiveFrom: LocalDate, content: String, stub: Boolean)`.
+- `fun currentOf(documents: List<LegalDocument>, type, today: LocalDate): LegalDocument?` — максимальная `effectiveFrom ≤ today`.
+- `LegalDocumentDefinition(id: String, type, effectiveFrom, content, stub)` — версия, как её описал оператор (id ещё не разобран);
+  `enum LegalDocumentField(label) { TYPE, EFFECTIVE_FROM, CONTENT, STUB }`.
+- `fun planSync(stored: List<LegalDocument>, configured: List<LegalDocumentDefinition>): SyncPlan` —
+  `SyncPlan(toInsert: List<LegalDocument>, conflicts: List<SyncConflict>)`; определения разбираются по порядку:
+  неверный id, пустой текст и повтор id (берётся первое определение) ⇒ `InvalidDefinition(index, reason)`.
+  `sealed interface SyncConflict { ChangedPublishedVersion(id: LegalDocumentVersionId, changedFields: List<LegalDocumentField>);
+  DuplicateEffectiveDate(id, type, effectiveFrom: LocalDate); InvalidDefinition(index: Int, reason: String) }`.
+  Совпадающая с сохранённой версия — ни вставка, ни конфликт. Сырой тип на входе нужен потому, что `InvalidDefinition` и
+  повтор id определяются только до разбора (принятое отклонение T02).
+- `sealed interface LegalDocumentError { NotFound(id: String) }` — id строкой: синтаксически неверный id тоже `NotFound`
+  (value class для него построить нельзя); наружу id не отдаётся.
+- application: `LegalDocumentQueries.current(): CurrentLegalDocuments(privacyPolicy, consent)` (московская дата, не-null — инвариант
+  синхронизации при старте) и `byId(raw: String): Either<LegalDocumentError, LegalDocument>`; порт `LegalDocumentRepository
+  { findAll; findById; findCurrent(type, today); insertIfAbsent }`; `LegalDocumentSynchronizer.synchronize(configured)`.
 
 ### account.domain (T04–T06)
 - `UserId(UUID)`, `DisplayName` (trim; пустое ⇒ отсутствует; > 100 code points ⇒ `DisplayNameError.TooLong`),
@@ -391,6 +488,9 @@ ADR-0012). Таблица «действие → событие» — в T07. О
   `beforeSpec`/`afterSpec`) и либо `support/DedicatedPostgresConfiguration` (`@TestConfiguration`, `@Bean @ServiceConnection`
   — для `@SpringBootTest`), либо `support/AppRunner.run(container, vararg args)` (`SpringApplication.run` c профилем `test`
   и `--spring.datasource.*` контейнера — для сценариев «запуск → остановка → повторный запуск»).
+- Спецификация API (ADR-0013): `shared/api/OpenApiSpecificationTest` — сверка `GET /v3/api-docs.yaml` с `docs/api/openapi.yaml`
+  (вводится в T04, каждая задача с эндпоинтами регенерирует файл `./gradlew updateOpenApiSpec`); `shared/api/OpenApiDisabledByDefaultTest`
+  — в эксплуатационной конфигурации `/v3/api-docs` и Swagger UI недоступны.
 - Сквозной сценарий фичи (AC-1, AC-4 фичи): `src/test/kotlin/com/autostatistic/account/api/RegistrationLoginFlowTest.kt` (T06),
   дополняется проверкой журнала в T07.
 
@@ -419,6 +519,10 @@ ADR-0012). Таблица «действие → событие» — в T07. О
   («контекст без БД») меняется уже в T01. Тесты F-001 правятся в соответствующих задачах.
 - **Токен на стороне веб-клиента** доступен JS (ADR-0009) — рекомендации веб-проекту; короткий срок — F-003.
 - **Список паролей** — лицензия MIT SecLists (атрибуция в файле), размер ресурса — сотни КБ.
+- **Спецификация OpenAPI** (ADR-0013): тест ловит расхождение файла с кодом и аннотациями, но не аннотаций с фактическими
+  ответами — коды ошибок в аннотациях сверяет ревью с таблицами этого документа и HTTP-тестами задачи; springdoc 3.2.0 тянет
+  `swagger-core` (Jackson 2) и `spring-boot-validation` (исключается); обновление springdoc может переформатировать файл —
+  регенерация в той же задаче. Инструменты frontend должны понимать OpenAPI 3.1 (иначе — переключение на 3.0 одним свойством).
 - Открытых вопросов к пользователю, блокирующих работу, нет.
 
 ## Порядок реализации задач
@@ -426,3 +530,10 @@ T01 → T02 → T03 → T04 → T05 → T06 → T07 (строго последо
 Изменение зависимостей относительно исходной декомпозиции: T03 зависит от T02 (а не только от F-001) — ей нужны
 Arrow (вводится в T02), тестовый профиль и `support/*` (T01). `EmailAddress` (`shared.domain`) создаётся в T03 как тип
 получателя письма и переиспользуется в T04. Задачи не разбивались и не объединялись.
+
+Изменение 2026-11-08 (требование пользователя о спецификации OpenAPI, ADR-0013): инфраструктура спецификации (springdoc,
+`docs/api/openapi.yaml`, проверка в сборке, `updateOpenApiSpec`) и описание уже реализованных эндпоинтов `legal-documents`
+входят в T04 (первая задача после T02 с новыми эндпоинтами; ветка F-002/T04 создана от main 1.0.7). Отдельной задачей не
+выделялось: без эндпоинтов регистрации проверочный тест покрыл бы только T02, а T04 и так ответвляется от того же main;
+внутри T04 инфраструктура спецификации — первый шаг. T05, T06 дополняют файл своими эндпоинтами (T06 — схема `bearerAuth`,
+`401`), у T07 эндпоинтов нет. Порядок задач не меняется.

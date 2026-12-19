@@ -29,6 +29,11 @@
   такой же, как в AC-5, письмо подтверждения не отправляется. По ответу нельзя понять, есть ли аккаунт.
 - [ ] AC-7: Given токен подтверждения, When просмотрены хранилище и логи, Then токен в открытом виде не хранится
   и не логируется (FR-PWD-6).
+- [ ] AC-8 (спецификация API для frontend; добавлен architect 2026-11-08 по требованию пользователя): Given задача
+  реализована, When frontend открывает `docs/api/openapi.yaml`, Then в нём описаны подтверждение email и повторная
+  отправка письма: запрос с обязательными полями и примером, успешный ответ и все ошибки (`validation-failed`,
+  `confirmation-link-invalid`, `confirmation-link-used`, `confirmation-link-expired`) с примерами; сборка проходит,
+  то есть файл соответствует коду.
 
 ## Открытые вопросы
 - (нет)
@@ -62,12 +67,29 @@
       `userId` из ошибок наружу не отдаётся.
     - `POST /api/v1/auth/email-confirmation/resend` — `ResendConfirmationRequest(email: String?)`; ошибка `EmailAddress.parse` ⇒
       `400 validation-failed` (`field = email`); иначе всегда `202` с фиксированным `message` (architecture.md).
-- **API-контракт:** таблицы API и кодов ProblemDetail в architecture.md.
+- **API-контракт:** таблицы API и кодов ProblemDetail в architecture.md. Ответы `200`/`202` — общий `MessageResponse(message)`
+  из T04 (`account.api`), отдельные DTO ответов не создаются.
+- **Спецификация OpenAPI (доработка плана 2026-11-08, AC-8)** — [ADR-0013](../../architecture/adr/ADR-0013-openapi-spec-code-first.md),
+  conventions.md «API-спецификация (OpenAPI)», architecture.md «Спецификация OpenAPI» (строки `confirmEmail`,
+  `resendEmailConfirmation`). Инфраструктура (springdoc, `OpenApiSpecificationTest`, `updateOpenApiSpec`) — из T04.
+  - `AuthController.confirm` — `@Operation(operationId = "confirmEmail", summary = "Подтверждение email по токену из ссылки")`,
+    тег `auth`; `ConfirmEmailRequest.token` обязателен (`@field:Schema(requiredMode = REQUIRED)`, пример — фиктивная строка
+    из 43 символов base64url, не настоящий токен); `200` `MessageResponse` с точным текстом; `400` — `oneOf
+    [ValidationProblemDetail, ProblemDetail]` с примерами по каждому `code`: `validation-failed` (`token/REQUIRED`),
+    `confirmation-link-invalid`, `confirmation-link-used`, `confirmation-link-expired` (тексты — из таблицы кодов architecture.md;
+    `userId` в примерах отсутствует, как и в ответах); в `description` операции — «веб-интерфейс берёт `token` из query ссылки
+    письма и передаёт его в теле».
+  - `AuthController.resend` — `operationId = "resendEmailConfirmation"`, `ResendConfirmationRequest.email` обязателен;
+    `202` `MessageResponse` с текстом из architecture.md и пометкой в `description` «ответ одинаков для любого email»;
+    `400` с примером `validation-failed` (`email/INVALID_FORMAT`) и битым JSON.
+  - Примеры — в `AccountApiExamples` (T04). Регенерировать `docs/api/openapi.yaml` (`gradlew.bat updateOpenApiSpec`), просмотреть
+    diff (меняются только эти две операции и, при необходимости, общие схемы), закоммитить вместе с кодом.
+  - Тест: `OpenApiSpecificationTest` — добавить в список ожидаемых операций `confirmEmail`, `resendEmailConfirmation`.
 - **Модель данных / миграции:** нет (T04, `V003`).
 - **Срок ссылки:** `app.account.email-confirmation.token-ttl` (`PT24H`); действительна при `now < expiresAt`.
 - **Тесты:**
   - Тестовая поддержка (вводится здесь): `support/MutableClock` (`Clock`, `fun set(instant)`, `fun advance(duration)`),
-    `support/TestClockConfiguration` (`@TestConfiguration`, `@Bean @Primary fun clock(): MutableClock`). Каждая спецификация
+    `support/TestClockConfiguration` (`@TestConfiguration`, `@Bean @Primary fun mutableClock(): MutableClock` — не `clock()`, см. «Ревью плана»). Каждая спецификация
     с `@Import(TestClockConfiguration::class)` выставляет время в начале теста.
   - unit `EmailVerificationTokenTest`: действующий ⇒ `usedAt = now`; `usedAt`/`revokedAt` заданы ⇒ `AlreadyUsedOrRevoked`;
     `now = createdAt + 23:59:59` ⇒ ок; `+ 24:00:00` ⇒ `Expired`; `+ 24:00:01` ⇒ `Expired`; использованный и истёкший ⇒
@@ -87,6 +109,19 @@
 
 <!-- ============ tech-lead ============ -->
 ## Ревью плана
+### Круг 2 (доработка под ADR-0013, 2026-11-08)
+- Вердикт: **READY**
+- AC-8 проверяем (операции, обязательные поля, примеры по каждому `code`, зелёная сборка); техплан согласован с ADR-0013,
+  architecture.md («Состав файла по задачам») и conventions; общий `MessageResponse` из T04 — верно, без дублирующих DTO.
+  Имя бина `mutableClock()` синхронизировано с кругом 1. Остальной план не менялся.
+- Замечания (учесть при реализации):
+  - [minor] Примеры `confirmation-link-*` и `validation-failed` — `const val` в `AccountApiExamples`, и те же константы
+    использует код ответа/`EmailConfirmationApiTest` (одна строка — один источник), иначе пример в файле разойдётся с ответом
+    незаметно для `OpenApiSpecificationTest`.
+  - [minor] Фиктивный токен в примере — заведомо не из генератора (например, `AAAA…` из 43 символов), чтобы сканеры секретов
+    и ревью не принимали его за утечку.
+
+### Круг 1
 - Вердикт: **READY**
 - Декомпозиция и AC: AC-1…AC-7 покрыты, граница 24 ч проверена с обеих сторон (`23:59:59`, `24:00:00`, `24:00:01`),
   `FOR UPDATE` закрывает параллельное применение, ответы resend неразличимы. Миграций нет — корректно (таблица из T04).
@@ -129,3 +164,5 @@
 | 2026-10-24 | product-manager | — → DRAFT | Задача создана при декомпозиции MVP (PRD, раздел 12) |
 | 2026-11-08 | architect | DRAFT → PLAN_REVIEW | Технический план: ConfirmEmail (FOR UPDATE, consume), ResendConfirmation (отзыв активных токенов), коды confirmation-link-*, MutableClock для управляемого времени; миграций нет |
 | 2026-11-08 | tech-lead | PLAN_REVIEW → READY | Ревью плана: READY; обязательная правка при реализации — имя бина mutableClock (конфликт с бином clock); 3 minor |
+| 2026-11-08 | architect | READY → PLAN_REVIEW | Доработка плана по новому требованию пользователя (ADR-0013): эндпоинты `confirmEmail`/`resendEmailConfirmation` отражаются в `docs/api/openapi.yaml` (операции, обязательные поля, `200`/`202` `MessageResponse` из T04, примеры всех `confirmation-link-*` и `validation-failed`), добавлен AC-8 (продуктовое — прямое требование пользователя); имя бина `mutableClock()` в плане синхронизировано с ревью; остальной план не менялся |
+| 2026-11-08 | tech-lead | PLAN_REVIEW → READY | Повторное ревью плана (ADR-0013): READY; AC-8 и описание `confirmEmail`/`resendEmailConfirmation` согласованы, `MessageResponse` из T04; 2 minor (примеры — общие константы с кодом/API-тестом, фиктивный токен) |
