@@ -6,7 +6,7 @@ spring:
     password: auto_statistic
 app:
   mail:
-    mode: stub # письма не уходят наружу, в лог — только факт отправки (Mailpit для режима smtp — см. README)
+    mode: stub # письма остаются локально. Настройка Mailpit описана в ../docs/architecture/backend-setup.md от корня бэкенда.
   web:
     base-url: http://localhost:3000
 springdoc:

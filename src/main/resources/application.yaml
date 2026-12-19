@@ -33,7 +33,7 @@ management:
 app:
   legal:
     # Версии политики и согласия (F-002/T02). Опубликованная версия неизменяема: новый текст — новая запись с новым id.
-    # Оператор добавляет версии своим файлом (--spring.config.additional-location), повторяя в нём весь список (README).
+    # Оператор добавляет версии своим файлом (--spring.config.additional-location), повторяя весь список. См. ../docs/architecture/backend-setup.md от корня бэкенда.
     documents:
       - id: privacy-policy-stub-1
         type: PRIVACY_POLICY
