@@ -8,9 +8,11 @@ import com.autostatistic.account.domain.PasswordHash
 import com.autostatistic.account.domain.User
 import com.autostatistic.account.domain.UserId
 import com.autostatistic.shared.domain.EmailAddress
+import com.autostatistic.shared.domain.TokenHash
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet
+import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
@@ -19,14 +21,46 @@ import java.util.UUID
 class JdbcUserRepository(
     private val jdbc: JdbcClient,
 ) : UserRepository {
-    override fun findByEmail(email: EmailAddress): User? =
+    override fun findByEmail(email: EmailAddress): User? = findByEmail(email, SELECT_BY_EMAIL)
+
+    override fun findByEmailForUpdate(email: EmailAddress): User? = findByEmail(email, "$SELECT_BY_EMAIL FOR UPDATE")
+
+    private fun findByEmail(
+        email: EmailAddress,
+        query: String,
+    ): User? =
         jdbc
-            .sql(
-                "SELECT id, email, display_name, password_hash, email_confirmed_at, created_at FROM app_user WHERE email = :email",
-            ).param("email", email.value)
+            .sql(query)
+            .param("email", email.value)
             .query { result, _ -> result.toUser() }
             .optional()
             .orElse(null)
+
+    override fun lockByVerificationToken(hash: TokenHash): Boolean =
+        jdbc
+            .sql(
+                """
+                SELECT account.id
+                FROM app_user account
+                JOIN email_verification_token token ON token.user_id = account.id
+                WHERE token.token_hash = :hash
+                FOR UPDATE OF account
+                """.trimIndent(),
+            ).param("hash", hash.value)
+            .query(UUID::class.java)
+            .optional()
+            .isPresent
+
+    override fun confirmEmail(
+        userId: UserId,
+        at: Instant,
+    ) {
+        jdbc
+            .sql("UPDATE app_user SET email_confirmed_at = COALESCE(email_confirmed_at, :at) WHERE id = :id")
+            .param("id", userId.value)
+            .param("at", at.atOffset(ZoneOffset.UTC))
+            .update()
+    }
 
     override fun insert(user: User): Either<EmailTaken, Unit> {
         val inserted =
@@ -60,4 +94,9 @@ class JdbcUserRepository(
             emailConfirmedAt = getObject("email_confirmed_at", OffsetDateTime::class.java)?.toInstant(),
             createdAt = getObject("created_at", OffsetDateTime::class.java).toInstant(),
         )
+
+    private companion object {
+        const val SELECT_BY_EMAIL =
+            "SELECT id, email, display_name, password_hash, email_confirmed_at, created_at FROM app_user WHERE email = :email"
+    }
 }

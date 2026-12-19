@@ -34,6 +34,8 @@ class OpenApiSpecificationTest(
             generated shouldContain "operationId: getCurrentLegalDocuments"
             generated shouldContain "operationId: getLegalDocumentVersion"
             generated shouldContain "operationId: register"
+            generated shouldContain "operationId: confirmEmail"
+            generated shouldContain "operationId: resendEmailConfirmation"
             generated shouldContain "version: v1"
             generated shouldContain "url: /"
             generated shouldNotContain "/actuator"
