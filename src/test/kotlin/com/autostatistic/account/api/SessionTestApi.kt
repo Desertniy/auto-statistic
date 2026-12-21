@@ -22,6 +22,7 @@ internal class SessionTestApi(
         path: String,
         body: Any? = null,
         authorization: String? = null,
+        refreshCookie: String? = null,
     ) = client
         .post()
         .uri(path)
@@ -29,6 +30,7 @@ internal class SessionTestApi(
             if (body != null) builder.contentType(APPLICATION_JSON).body(body)
             if (userAgent != null) builder.header(HttpHeaders.USER_AGENT, userAgent)
             if (authorization != null) builder.header(HttpHeaders.AUTHORIZATION, authorization)
+            if (refreshCookie != null) builder.cookie(SessionController.REFRESH_COOKIE, refreshCookie)
         }.exchange()
         .returnResult(json)
 
@@ -79,6 +81,11 @@ internal class SessionTestApi(
     }
 
     fun logout(token: String) = post("/api/v1/auth/logout", authorization = "Bearer $token")
+
+    fun logoutAll(
+        token: String? = null,
+        refreshCookie: String? = null,
+    ) = post("/api/v1/auth/logout-all", authorization = token?.let { "Bearer $it" }, refreshCookie = refreshCookie)
 }
 
 private const val SESSION_TEST_PASSWORD = "Длинный пароль с пробелами"

@@ -61,6 +61,11 @@ class OpenApiSpecificationTest(
             response.status.value() shouldBe 200
             val spec = json.readTree(response.responseBody.shouldNotBeNull())
             spec.at("/components/securitySchemes/bearerAuth/scheme").asString() shouldBe "bearer"
+            val logoutAll = spec.at("/paths/~1api~1v1~1auth~1logout-all/post")
+            logoutAll.path("operationId").asString() shouldBe "logoutAll"
+            logoutAll.has("requestBody") shouldBe false
+            logoutAll.at("/responses/204/headers/Set-Cookie/schema/type").asString() shouldBe "string"
+            logoutAll.at("/responses/204").has("content") shouldBe false
             spec.path("paths").properties().forEach { (path, operations) ->
                 operations.properties().filter { it.value.has("operationId") }.forEach { (_, operation) ->
                     if (path == "/api/v1/auth/refresh") {

@@ -4,6 +4,7 @@ import arrow.core.toNonEmptyListOrNull
 import com.autostatistic.account.application.IssuedSession
 import com.autostatistic.account.application.Login
 import com.autostatistic.account.application.Logout
+import com.autostatistic.account.application.LogoutAll
 import com.autostatistic.account.application.RefreshSession
 import com.autostatistic.account.domain.AuthenticatedUser
 import com.autostatistic.account.domain.LoginFailure
@@ -67,6 +68,7 @@ class EmailNotConfirmedProblemDetailSchema(
 class SessionController(
     private val login: Login,
     private val logout: Logout,
+    private val logoutAll: LogoutAll,
     private val refreshSession: RefreshSession,
 ) {
     @PostMapping("/api/v1/auth/login", consumes = [APPLICATION_JSON_VALUE])
@@ -235,8 +237,35 @@ class SessionController(
         @Parameter(hidden = true) @AuthenticationPrincipal principal: AuthenticatedUser,
         @Parameter(hidden = true) @CookieValue(name = REFRESH_COOKIE, required = false) cookie: String?,
         @Parameter(hidden = true) context: RequestContext,
-    ): ResponseEntity<Void> {
-        val clearCookie = logout.logout(principal, cookie, context)
+    ): ResponseEntity<Void> = logoutResponse(logout.logout(principal, cookie, context))
+
+    @PostMapping("/api/v1/auth/logout-all")
+    @Operation(operationId = "logoutAll", tags = ["auth"], summary = "Выход со всех устройств")
+    @ApiResponse(
+        responseCode = "204",
+        description = "Все сессии аккаунта завершены",
+        content = [Content()],
+        headers = [
+            Header(name = HttpHeaders.SET_COOKIE, description = REFRESH_COOKIE_CLEAR, schema = Schema(type = "string")),
+        ],
+    )
+    fun logoutAll(
+        @Parameter(hidden = true) @AuthenticationPrincipal principal: AuthenticatedUser,
+        @Parameter(hidden = true) @CookieValue(name = REFRESH_COOKIE, required = false) cookie: String?,
+        @Parameter(hidden = true) context: RequestContext,
+    ): ResponseEntity<*> =
+        logoutAll.logout(principal, cookie, context).fold(
+            {
+                ResponseEntity
+                    .status(HttpStatus.UNAUTHORIZED)
+                    .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
+                    .contentType(APPLICATION_PROBLEM_JSON)
+                    .body(ApiProblems.unauthenticated())
+            },
+            ::logoutResponse,
+        )
+
+    private fun logoutResponse(clearCookie: Boolean): ResponseEntity<Void> {
         val response = ResponseEntity.noContent()
         if (clearCookie) response.header(HttpHeaders.SET_COOKIE, refreshCookie("", Duration.ZERO).toString())
         return response.build()

@@ -291,6 +291,26 @@ paths:
       summary: Завершение текущей сессии
       tags:
       - auth
+  /api/v1/auth/logout-all:
+    post:
+      operationId: logoutAll
+      responses:
+        "204":
+          description: Все сессии аккаунта завершены
+          headers:
+            Set-Cookie:
+              description: "Cookie удаляется, если она принадлежит отзываемой сесс\
+                ии"
+              schema:
+                type: string
+              style: simple
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      security:
+      - bearerAuth: []
+      summary: Выход со всех устройств
+      tags:
+      - auth
   /api/v1/auth/refresh:
     post:
       operationId: refreshSession

@@ -53,6 +53,19 @@ class SecurityAuditFailureApiTest(
             captured.text shouldContain "Security audit write failed: type=LOGOUT, outcome=SUCCESS"
             captured.text shouldNotContain AUDIT_STORAGE_FAILURE
         }
+        test("mass logout remains committed when audit storage fails") {
+            val api = SessionTestApi(client, emails)
+            val email = api.register()
+            api.confirm(email)
+            val tokens = List(2) { api.issueToken(email) }
+
+            val captured = LogCapture.capture { api.logoutAll(tokens.first()).status shouldBe HttpStatus.NO_CONTENT }
+            captured.result.getOrThrow()
+            captured.text shouldContain "Security audit write failed: type=LOGOUT_ALL, outcome=SUCCESS"
+            captured.text shouldNotContain AUDIT_STORAGE_FAILURE
+            tokens.forEach { api.get("/api/v1/account/me", "Bearer $it").status shouldBe HttpStatus.UNAUTHORIZED }
+        }
+
         test("expiration commits when audit storage fails") {
             val initial = Instant.parse("2026-12-19T12:00:00Z")
             clock.set(initial)

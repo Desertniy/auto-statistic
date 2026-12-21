@@ -10,6 +10,7 @@ enum class SecurityEventType {
     EMAIL_CONFIRMATION_RESEND,
     LOGIN,
     LOGOUT,
+    LOGOUT_ALL,
     SESSION_EXPIRATION,
     SESSION_REFRESH,
 }
@@ -38,6 +39,7 @@ class SecurityAuditEvent private constructor(
     val userId: UUID?,
     val subjectEmail: String?,
     val request: RequestContext,
+    val revokedSessionCount: Int? = null,
 ) {
     // Each factory defines one valid event type and outcome from ADR-0012.
     @Suppress("TooManyFunctions")
@@ -267,6 +269,24 @@ class SecurityAuditEvent private constructor(
                 null,
                 request,
             )
+
+        fun loggedOutAll(
+            userId: UUID,
+            revokedSessionCount: Int,
+            request: RequestContext,
+            at: Instant,
+        ): SecurityAuditEvent {
+            require(revokedSessionCount > 0) { "At least one session must be revoked" }
+            return SecurityAuditEvent(
+                at,
+                SecurityEventType.LOGOUT_ALL,
+                SecurityEventOutcome.SUCCESS,
+                userId,
+                null,
+                request,
+                revokedSessionCount,
+            )
+        }
 
         private fun auditEmail(enteredEmail: String): String {
             // PostgreSQL text cannot contain a NUL. Keep the remaining input for investigation.
