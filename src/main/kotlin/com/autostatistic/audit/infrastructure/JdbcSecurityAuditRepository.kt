@@ -17,9 +17,10 @@ class JdbcSecurityAuditRepository(
             .sql(
                 """
                 INSERT INTO security_audit_event
-                    (id, occurred_at, event_type, outcome, user_id, subject_email, ip, user_agent)
+                    (id, occurred_at, event_type, outcome, user_id, subject_email, ip, user_agent, revoked_session_count)
                 VALUES
-                    (:id, :occurredAt, :eventType, :outcome, :userId, :subjectEmail, CAST(:ip AS inet), :userAgent)
+                    (:id, :occurredAt, :eventType, :outcome, :userId, :subjectEmail,
+                     CAST(:ip AS inet), :userAgent, :revokedCount)
                 """.trimIndent(),
             ).param("id", UUID.randomUUID())
             .param("occurredAt", event.occurredAt.atOffset(ZoneOffset.UTC))
@@ -29,6 +30,7 @@ class JdbcSecurityAuditRepository(
             .param("subjectEmail", event.subjectEmail)
             .param("ip", event.request.ip.value)
             .param("userAgent", event.request.userAgent?.value)
+            .param("revokedCount", event.revokedSessionCount)
             .update()
     }
 

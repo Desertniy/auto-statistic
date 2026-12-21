@@ -65,6 +65,7 @@ class LoginTest :
                     },
                 )
             val tokens = listOf(SecretToken(FIXTURE_TOKEN), SecretToken(FIXTURE_REFRESH)).iterator()
+            val users = LookupUsers(user)
             val credentials =
                 SessionCredentials(
                     sessions,
@@ -73,8 +74,9 @@ class LoginTest :
                     TransactionRunner(TransactionTemplate(NoOpTransactionManager)),
                     clock,
                     audit,
+                    users,
                 )
-            return Login(LookupUsers(user), hasher, credentials, clock, audit)
+            return Login(users, hasher, credentials, clock, audit)
         }
 
         test("unknown and malformed emails perform exactly one dummy password check") {
@@ -166,6 +168,8 @@ private class LookupUsers(
 
     override fun findById(id: UserId): User? = error("Not used")
 
+    override fun lockById(id: UserId): Boolean = user?.id == id
+
     override fun insert(user: User) = error("Not used")
 
     override fun findByEmailForUpdate(email: EmailAddress): User? = error("Not used")
@@ -217,4 +221,9 @@ private class RecordingSessions : AuthSessionRepository {
         id: SessionId,
         at: Instant,
     ): Unit = error("Not used")
+
+    override fun revokeForUser(
+        userId: UserId,
+        at: Instant,
+    ): List<SessionId> = error("Not used")
 }

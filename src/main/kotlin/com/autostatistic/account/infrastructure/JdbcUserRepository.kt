@@ -21,6 +21,14 @@ import java.util.UUID
 class JdbcUserRepository(
     private val jdbc: JdbcClient,
 ) : UserRepository {
+    override fun lockById(id: UserId): Boolean =
+        jdbc
+            .sql("SELECT id FROM app_user WHERE id = :id FOR NO KEY UPDATE")
+            .param("id", id.value)
+            .query(UUID::class.java)
+            .optional()
+            .isPresent
+
     override fun findById(id: UserId): User? =
         jdbc
             .sql(

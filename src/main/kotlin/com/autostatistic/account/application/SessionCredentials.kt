@@ -35,18 +35,20 @@ class SessionCredentials(
     private val transactions: TransactionRunner,
     private val clock: Clock,
     private val audit: SecurityAuditLog,
+    private val users: UserRepository,
 ) {
-    fun start(userId: UserId): IssuedSession {
-        val at = clock.instant()
-        val session = AuthSession(SessionId(UUID.randomUUID()), userId, at, at, at.plus(policy.absoluteTimeout))
-        return checkNotNull(
+    fun start(userId: UserId): IssuedSession =
+        checkNotNull(
             transactions
                 .inTransaction<Nothing, IssuedSession> {
+                    check(users.lockById(userId)) { "Session account is missing" }
+                    val at = clock.instant()
+                    val session =
+                        AuthSession(SessionId(UUID.randomUUID()), userId, at, at, at.plus(policy.absoluteTimeout))
                     sessions.insert(session)
                     Either.Right(issue(session, at))
                 }.getOrNull(),
         )
-    }
 
     fun authenticate(
         token: SecretToken,

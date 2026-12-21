@@ -2,6 +2,7 @@ package com.autostatistic.audit.domain
 
 import com.autostatistic.shared.domain.IpAddress
 import com.autostatistic.shared.domain.RequestContext
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import java.time.Instant
@@ -21,6 +22,16 @@ class SecurityAuditEventTest :
             event.subjectEmail shouldBe null
             event.request shouldBe request
             event.occurredAt shouldBe now
+        }
+
+        test("records the successful bulk revocation count without a subject email") {
+            val userId = UUID.randomUUID()
+            val event = SecurityAuditEvent.loggedOutAll(userId, 3, request, now)
+            event.type shouldBe SecurityEventType.LOGOUT_ALL
+            event.outcome shouldBe SecurityEventOutcome.SUCCESS
+            event.revokedSessionCount shouldBe 3
+            event.subjectEmail shouldBe null
+            shouldThrow<IllegalArgumentException> { SecurityAuditEvent.loggedOutAll(userId, 0, request, now) }
         }
 
         test("keeps up to 254 Unicode characters from an unknown login subject") {

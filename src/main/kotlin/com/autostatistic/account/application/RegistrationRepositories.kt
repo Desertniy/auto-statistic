@@ -17,6 +17,8 @@ interface UserRepository {
 
     fun findById(id: UserId): User?
 
+    fun lockById(id: UserId): Boolean
+
     fun insert(user: User): Either<EmailTaken, Unit>
 
     fun findByEmailForUpdate(email: EmailAddress): User?

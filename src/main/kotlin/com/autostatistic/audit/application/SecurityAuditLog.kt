@@ -122,6 +122,13 @@ class SecurityAuditLog(
         at: Instant,
     ) = record(SecurityAuditEvent.loggedOut(userId, request, at))
 
+    fun loggedOutAll(
+        userId: UUID,
+        revokedSessionCount: Int,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.loggedOutAll(userId, revokedSessionCount, request, at))
+
     fun sessionExpired(
         userId: UUID,
         reason: SessionExpirationReason,

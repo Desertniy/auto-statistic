@@ -127,6 +127,22 @@ class JdbcAuthSessionRepository(
             .update()
     }
 
+    override fun revokeForUser(
+        userId: UserId,
+        at: Instant,
+    ): List<SessionId> =
+        jdbc
+            .sql(
+                """
+                UPDATE auth_session SET revoked_at = :at
+                WHERE user_id = :userId AND revoked_at IS NULL
+                RETURNING id
+                """.trimIndent(),
+            ).param("userId", userId.value)
+            .param("at", at.utc())
+            .query { row, _ -> SessionId(row.getObject("id", UUID::class.java)) }
+            .list()
+
     private fun Instant.utc(): OffsetDateTime = atOffset(ZoneOffset.UTC)
 
     private fun ResultSet.instant(column: String): Instant? = getObject(column, OffsetDateTime::class.java)?.toInstant()

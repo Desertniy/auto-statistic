@@ -2,6 +2,7 @@ package com.autostatistic.account.application
 
 import com.autostatistic.account.domain.AuthSession
 import com.autostatistic.account.domain.SessionId
+import com.autostatistic.account.domain.UserId
 import com.autostatistic.shared.domain.TokenHash
 import java.time.Instant
 
@@ -47,4 +48,9 @@ interface AuthSessionRepository {
         id: SessionId,
         at: Instant,
     )
+
+    fun revokeForUser(
+        userId: UserId,
+        at: Instant,
+    ): List<SessionId>
 }

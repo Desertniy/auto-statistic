@@ -259,13 +259,13 @@ private data class SessionAuditRecord(
     val userAgent: String?,
 )
 
-private data class BrowserCredentials(
+internal data class BrowserCredentials(
     val access: String,
     val refresh: String,
     val sessionId: UUID,
 )
 
-private fun EntityExchangeResult<Map<String, Any?>>.browserCredentials(): BrowserCredentials {
+internal fun EntityExchangeResult<Map<String, Any?>>.browserCredentials(): BrowserCredentials {
     status shouldBe HttpStatus.OK
     val body = responseBody.shouldNotBeNull()
     val setCookie = responseHeaders.getFirst(HttpHeaders.SET_COOKIE).shouldNotBeNull()
