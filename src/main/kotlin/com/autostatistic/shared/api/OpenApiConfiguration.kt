@@ -71,7 +71,7 @@ class OpenApiConfiguration {
         const val UNAUTHENTICATED_RESPONSE = "Unauthenticated"
         private const val BEARER_DESCRIPTION =
             "Токен из POST /api/v1/auth/login (поле accessToken), " +
-                "заголовок Authorization: Bearer <token>. Действует до выхода."
+                "заголовок Authorization: Bearer <token>. Полномочия ограничены по времени."
         private const val TITLE = "auto-statistic API"
         private const val DESCRIPTION =
             "Ошибки — RFC 7807 ProblemDetail: type urn:auto-statistic:problem:<code>, расширение code; " +

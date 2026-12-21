@@ -10,6 +10,8 @@ enum class SecurityEventType {
     EMAIL_CONFIRMATION_RESEND,
     LOGIN,
     LOGOUT,
+    SESSION_EXPIRATION,
+    SESSION_REFRESH,
 }
 
 enum class SecurityEventOutcome {
@@ -24,6 +26,9 @@ enum class SecurityEventOutcome {
     INVALID_PASSWORD,
     EMAIL_NOT_CONFIRMED,
     UNKNOWN_EMAIL,
+    IDLE_TIMEOUT,
+    ABSOLUTE_TIMEOUT,
+    REFRESH_REUSED,
 }
 
 class SecurityAuditEvent private constructor(
@@ -38,6 +43,35 @@ class SecurityAuditEvent private constructor(
     @Suppress("TooManyFunctions")
     companion object {
         private const val MAX_SUBJECT_EMAIL_LENGTH = 254
+
+        fun sessionExpired(
+            userId: UUID,
+            idle: Boolean,
+            request: RequestContext,
+            at: Instant,
+        ): SecurityAuditEvent =
+            SecurityAuditEvent(
+                at,
+                SecurityEventType.SESSION_EXPIRATION,
+                if (idle) SecurityEventOutcome.IDLE_TIMEOUT else SecurityEventOutcome.ABSOLUTE_TIMEOUT,
+                userId,
+                null,
+                request,
+            )
+
+        fun refreshReused(
+            userId: UUID,
+            request: RequestContext,
+            at: Instant,
+        ): SecurityAuditEvent =
+            SecurityAuditEvent(
+                at,
+                SecurityEventType.SESSION_REFRESH,
+                SecurityEventOutcome.REFRESH_REUSED,
+                userId,
+                null,
+                request,
+            )
 
         fun registered(
             userId: UUID,

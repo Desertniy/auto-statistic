@@ -1,8 +1,10 @@
 package com.autostatistic.account.api
 
 import arrow.core.toNonEmptyListOrNull
+import com.autostatistic.account.application.IssuedSession
 import com.autostatistic.account.application.Login
 import com.autostatistic.account.application.Logout
+import com.autostatistic.account.application.RefreshSession
 import com.autostatistic.account.domain.AuthenticatedUser
 import com.autostatistic.account.domain.LoginFailure
 import com.autostatistic.account.domain.RawPassword
@@ -13,20 +15,29 @@ import com.autostatistic.shared.api.ValidationProblemDetailSchema
 import com.autostatistic.shared.domain.RequestContext
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.headers.Header
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.ExampleObject
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.media.Schema.RequiredMode.REQUIRED
 import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.security.SecurityRequirement
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType.APPLICATION_JSON_VALUE
+import org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON
 import org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON_VALUE
 import org.springframework.http.ProblemDetail
+import org.springframework.http.ResponseCookie
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.CookieValue
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RestController
+import java.time.Duration
+import java.util.UUID
 import io.swagger.v3.oas.annotations.parameters.RequestBody as ApiRequestBody
 
 class LoginRequest(
@@ -39,6 +50,8 @@ class LoginRequest(
 class LoginResponse(
     @field:Schema(requiredMode = REQUIRED, example = AccountApiExamples.TOKEN_EXAMPLE)
     val accessToken: String,
+    @field:Schema(requiredMode = REQUIRED, description = "Идентификатор сессии для сопоставления состояния клиента")
+    val sessionId: UUID,
 ) {
     @field:Schema(requiredMode = REQUIRED, example = "Bearer", allowableValues = ["Bearer"])
     val tokenType: String = "Bearer"
@@ -54,12 +67,17 @@ class EmailNotConfirmedProblemDetailSchema(
 class SessionController(
     private val login: Login,
     private val logout: Logout,
+    private val refreshSession: RefreshSession,
 ) {
     @PostMapping("/api/v1/auth/login", consumes = [APPLICATION_JSON_VALUE])
     @Operation(operationId = "login", tags = ["auth"], summary = "Вход", description = LOGIN_DESCRIPTION)
     @ApiResponse(
         responseCode = "200",
         description = "Начата новая сессия",
+        headers = [
+            Header(name = HttpHeaders.SET_COOKIE, description = REFRESH_COOKIE_ISSUE, schema = Schema(type = "string")),
+            Header(name = HttpHeaders.CACHE_CONTROL, schema = Schema(type = "string", example = NO_STORE)),
+        ],
         content = [Content(mediaType = APPLICATION_JSON_VALUE, schema = Schema(implementation = LoginResponse::class))],
     )
     @ApiResponse(
@@ -108,6 +126,7 @@ class SessionController(
             ),
         ],
     )
+    @ApiResponse(responseCode = "415", description = "Требуется application/json", content = [Content()])
     fun login(
         @RequestBody
         @ApiRequestBody(
@@ -128,20 +147,122 @@ class SessionController(
 
         return login.login(email, RawPassword(password), context).fold(
             { ResponseEntity.of(it.problem()).build<ProblemDetail>() },
-            { ResponseEntity.ok(LoginResponse(it.token.value)) },
+            ::credentialsResponse,
         )
+    }
+
+    @PostMapping("/api/v1/auth/refresh")
+    @Operation(
+        operationId = "refreshSession",
+        tags = ["auth"],
+        summary = "Продление учётных данных сессии",
+        security = [SecurityRequirement(name = REFRESH_SCHEME)],
+    )
+    @ApiResponse(
+        responseCode = "200",
+        description = "Выданы новые учётные данные",
+        headers = [
+            Header(name = HttpHeaders.SET_COOKIE, description = REFRESH_COOKIE_ISSUE, schema = Schema(type = "string")),
+            Header(name = HttpHeaders.CACHE_CONTROL, schema = Schema(type = "string", example = NO_STORE)),
+        ],
+        content = [Content(mediaType = APPLICATION_JSON_VALUE, schema = Schema(implementation = LoginResponse::class))],
+    )
+    @ApiResponse(
+        responseCode = "401",
+        description = "Продление недоступно",
+        headers = [Header(name = HttpHeaders.CACHE_CONTROL, schema = Schema(type = "string", example = NO_STORE))],
+        content = [
+            Content(
+                mediaType = APPLICATION_PROBLEM_JSON_VALUE,
+                schema = Schema(implementation = ProblemDetailSchema::class),
+                examples = [ExampleObject(name = "unauthenticated", value = REFRESH_UNAUTHENTICATED_EXAMPLE)],
+            ),
+        ],
+    )
+    @ApiResponse(
+        responseCode = "403",
+        description = "Требуется заголовок X-Session-Refresh со значением 1",
+        headers = [Header(name = HttpHeaders.CACHE_CONTROL, schema = Schema(type = "string", example = NO_STORE))],
+        content = [
+            Content(
+                mediaType = APPLICATION_PROBLEM_JSON_VALUE,
+                schema = Schema(implementation = ProblemDetailSchema::class),
+                examples = [ExampleObject(name = "invalid-refresh-request", value = INVALID_REFRESH_EXAMPLE)],
+            ),
+        ],
+    )
+    fun refresh(
+        @Parameter(required = true, schema = Schema(allowableValues = ["1"]))
+        @RequestHeader(name = REFRESH_HEADER, required = false)
+        confirmation: String?,
+        @Parameter(hidden = true) @CookieValue(name = REFRESH_COOKIE, required = false) cookie: String?,
+        @Parameter(hidden = true) context: RequestContext,
+    ): ResponseEntity<*> {
+        if (confirmation != "1") {
+            val problem =
+                ApiProblems.problem(
+                    HttpStatus.FORBIDDEN,
+                    "invalid-refresh-request",
+                    "Продление запрещено",
+                    "Укажите заголовок X-Session-Refresh со значением 1.",
+                )
+            return ResponseEntity
+                .status(HttpStatus.FORBIDDEN)
+                .header(HttpHeaders.CACHE_CONTROL, NO_STORE)
+                .contentType(APPLICATION_PROBLEM_JSON)
+                .body(problem)
+        }
+        val issued = refreshSession.refresh(cookie, context)
+        return issued?.let(::credentialsResponse)
+            ?: ResponseEntity
+                .status(HttpStatus.UNAUTHORIZED)
+                .header(HttpHeaders.CACHE_CONTROL, NO_STORE)
+                .contentType(APPLICATION_PROBLEM_JSON)
+                .body(ApiProblems.unauthenticated())
     }
 
     @PostMapping("/api/v1/auth/logout")
     @Operation(operationId = "logout", tags = ["auth"], summary = "Завершение текущей сессии")
-    @ApiResponse(responseCode = "204", description = "Сессия завершена", content = [Content()])
+    @ApiResponse(
+        responseCode = "204",
+        description = "Сессия завершена",
+        content = [Content()],
+        headers = [
+            Header(name = HttpHeaders.SET_COOKIE, description = REFRESH_COOKIE_CLEAR, schema = Schema(type = "string")),
+        ],
+    )
     fun logout(
         @Parameter(hidden = true) @AuthenticationPrincipal principal: AuthenticatedUser,
+        @Parameter(hidden = true) @CookieValue(name = REFRESH_COOKIE, required = false) cookie: String?,
         @Parameter(hidden = true) context: RequestContext,
     ): ResponseEntity<Void> {
-        logout.logout(principal, context)
-        return ResponseEntity.noContent().build()
+        val clearCookie = logout.logout(principal, cookie, context)
+        val response = ResponseEntity.noContent()
+        if (clearCookie) response.header(HttpHeaders.SET_COOKIE, refreshCookie("", Duration.ZERO).toString())
+        return response.build()
     }
+
+    private fun credentialsResponse(issued: IssuedSession): ResponseEntity<LoginResponse> {
+        val maxAge = Duration.between(issued.issuedAt, issued.absoluteExpiresAt)
+        return ResponseEntity
+            .ok()
+            .header(HttpHeaders.CACHE_CONTROL, NO_STORE)
+            .header(HttpHeaders.SET_COOKIE, refreshCookie(issued.refreshToken.value, maxAge).toString())
+            .body(LoginResponse(issued.token.value, issued.id.value))
+    }
+
+    private fun refreshCookie(
+        value: String,
+        maxAge: Duration,
+    ): ResponseCookie =
+        ResponseCookie
+            .from(REFRESH_COOKIE, value)
+            .secure(true)
+            .httpOnly(true)
+            .sameSite("Strict")
+            .path("/")
+            .maxAge(maxAge)
+            .build()
 
     private fun LoginFailure.problem(): ProblemDetail =
         when (this) {
@@ -165,7 +286,19 @@ class SessionController(
             }
         }
 
-    private companion object {
-        const val LOGIN_DESCRIPTION = "Ответ 401 одинаков для неизвестного email и неверного пароля."
+    companion object {
+        const val REFRESH_COOKIE = "__Host-autostat-refresh"
+        const val REFRESH_SCHEME = "refreshCookie"
+        private const val REFRESH_HEADER = "X-Session-Refresh"
+        private const val NO_STORE = "no-store"
+        private const val REFRESH_COOKIE_ISSUE = "Новый refresh: Secure; HttpOnly; SameSite=Strict; Path=/"
+        private const val REFRESH_COOKIE_CLEAR = "Cookie удаляется, если она принадлежит отзываемой сессии"
+        private const val INVALID_REFRESH_EXAMPLE = """{"type":"urn:auto-statistic:problem:invalid-refresh-request",
+            "status":403,"title":"Продление запрещено","detail":"Укажите заголовок X-Session-Refresh со значением 1.",
+            "code":"invalid-refresh-request","instance":"/api/v1/auth/refresh"}"""
+        private const val REFRESH_UNAUTHENTICATED_EXAMPLE = """{"type":"urn:auto-statistic:problem:unauthenticated",
+            "status":401,"title":"Требуется вход","detail":"Войдите, чтобы продолжить",
+            "code":"unauthenticated","instance":"/api/v1/auth/refresh"}"""
+        private const val LOGIN_DESCRIPTION = "Ответ 401 одинаков для неизвестного email и неверного пароля."
     }
 }

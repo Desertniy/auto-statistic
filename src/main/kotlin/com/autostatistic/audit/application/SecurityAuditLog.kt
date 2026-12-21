@@ -7,6 +7,11 @@ import org.springframework.stereotype.Service
 import java.time.Instant
 import java.util.UUID
 
+enum class SessionExpirationReason {
+    IDLE_TIMEOUT,
+    ABSOLUTE_TIMEOUT,
+}
+
 interface SecurityAuditRepository {
     fun insert(event: SecurityAuditEvent)
 
@@ -116,6 +121,19 @@ class SecurityAuditLog(
         request: RequestContext,
         at: Instant,
     ) = record(SecurityAuditEvent.loggedOut(userId, request, at))
+
+    fun sessionExpired(
+        userId: UUID,
+        reason: SessionExpirationReason,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.sessionExpired(userId, reason == SessionExpirationReason.IDLE_TIMEOUT, request, at))
+
+    fun refreshReused(
+        userId: UUID,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.refreshReused(userId, request, at))
 
     private companion object {
         val logger = LoggerFactory.getLogger(SecurityAuditLog::class.java)

@@ -6,6 +6,8 @@ import com.autostatistic.audit.application.SecurityAuditRepository
 import com.autostatistic.audit.application.UnavailableAuditRepository
 import com.autostatistic.mail.infrastructure.CapturedEmails
 import com.autostatistic.support.LogCapture
+import com.autostatistic.support.MutableClock
+import com.autostatistic.support.TestClockConfiguration
 import io.kotest.core.extensions.ApplyExtension
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
@@ -21,14 +23,17 @@ import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
 import org.springframework.http.HttpStatus
 import org.springframework.test.web.servlet.client.RestTestClient
+import java.time.Duration
+import java.time.Instant
 
 @SpringBootTest(webEnvironment = RANDOM_PORT)
 @AutoConfigureRestTestClient
 @ApplyExtension(SpringExtension::class)
-@Import(AuditFailureConfiguration::class)
+@Import(AuditFailureConfiguration::class, TestClockConfiguration::class)
 class SecurityAuditFailureApiTest(
     client: RestTestClient,
     emails: CapturedEmails,
+    clock: MutableClock,
 ) : FunSpec({
         test("login and logout complete when audit writes fail") {
             val api = SessionTestApi(client, emails)
@@ -47,6 +52,23 @@ class SecurityAuditFailureApiTest(
             captured.text shouldContain "Security audit write failed: type=LOGIN, outcome=SUCCESS"
             captured.text shouldContain "Security audit write failed: type=LOGOUT, outcome=SUCCESS"
             captured.text shouldNotContain AUDIT_STORAGE_FAILURE
+        }
+        test("expiration commits when audit storage fails") {
+            val initial = Instant.parse("2026-12-19T12:00:00Z")
+            clock.set(initial)
+            val api = SessionTestApi(client, emails)
+            val email = api.register()
+            api.confirm(email)
+            val token = api.issueToken(email)
+            clock.advance(Duration.ofDays(30))
+            val captured =
+                LogCapture.capture {
+                    api.get("/api/v1/account/me", "Bearer $token").status shouldBe HttpStatus.UNAUTHORIZED
+                }
+            captured.result.getOrThrow()
+            captured.text shouldContain "Security audit write failed: type=SESSION_EXPIRATION, outcome=IDLE_TIMEOUT"
+            clock.set(initial)
+            api.get("/api/v1/account/me", "Bearer $token").status shouldBe HttpStatus.UNAUTHORIZED
         }
     })
 

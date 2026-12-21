@@ -63,7 +63,11 @@ class OpenApiSpecificationTest(
             spec.at("/components/securitySchemes/bearerAuth/scheme").asString() shouldBe "bearer"
             spec.path("paths").properties().forEach { (path, operations) ->
                 operations.properties().filter { it.value.has("operationId") }.forEach { (_, operation) ->
-                    if (PublicEndpoints.matches(path)) {
+                    if (path == "/api/v1/auth/refresh") {
+                        operation.path("security").path(0).has("refreshCookie") shouldBe true
+                        operation.path("security").path(0).has("bearerAuth") shouldBe false
+                        spec.at("/components/securitySchemes/refreshCookie/in").asString() shouldBe "cookie"
+                    } else if (PublicEndpoints.matches(path)) {
                         operation.has("security") shouldBe false
                     } else {
                         operation.path("security").path(0).has("bearerAuth") shouldBe true
