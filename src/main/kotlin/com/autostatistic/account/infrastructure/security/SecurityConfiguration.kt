@@ -10,6 +10,7 @@ import org.springframework.security.config.http.SessionCreationPolicy
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher
+import org.springframework.security.web.util.matcher.OrRequestMatcher
 import tools.jackson.databind.json.JsonMapper
 
 @Configuration(proxyBeanMethods = false)
@@ -44,7 +45,7 @@ class SecurityConfiguration {
                 it.anyRequest().authenticated()
             }.exceptionHandling { it.authenticationEntryPoint(ProblemDetailAuthenticationEntryPoint(json)) }
             .addFilterBefore(
-                BearerSessionAuthenticationFilter(authenticateToken),
+                BearerSessionAuthenticationFilter(authenticateToken, OrRequestMatcher(*publicMatchers)),
                 AnonymousAuthenticationFilter::class.java,
             ).build()
     }

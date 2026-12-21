@@ -6,12 +6,14 @@ import com.autostatistic.account.domain.PasswordHash
 import com.autostatistic.account.domain.PasswordHasher
 import com.autostatistic.account.domain.RawPassword
 import com.autostatistic.account.domain.SessionId
+import com.autostatistic.account.domain.SessionPolicy
 import com.autostatistic.account.domain.User
 import com.autostatistic.account.domain.UserId
 import com.autostatistic.account.domain.ValidPassword
 import com.autostatistic.audit.application.SecurityAuditLog
 import com.autostatistic.audit.application.SecurityAuditRepository
 import com.autostatistic.audit.domain.SecurityAuditEvent
+import com.autostatistic.shared.application.TransactionRunner
 import com.autostatistic.shared.domain.EmailAddress
 import com.autostatistic.shared.domain.IpAddress
 import com.autostatistic.shared.domain.RequestContext
@@ -22,7 +24,13 @@ import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.TransactionStatus
+import org.springframework.transaction.support.SimpleTransactionStatus
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
@@ -46,21 +54,28 @@ class LoginTest :
             user: User?,
             hasher: CountingHasher,
             sessions: RecordingSessions,
-        ): Login =
-            Login(
-                LookupUsers(user),
-                hasher,
-                { SecretToken(FIXTURE_TOKEN) },
-                sessions,
-                Clock.fixed(time, ZoneOffset.UTC),
+        ): Login {
+            val clock = Clock.fixed(time, ZoneOffset.UTC)
+            val audit =
                 SecurityAuditLog(
                     object : SecurityAuditRepository {
                         override fun insert(event: SecurityAuditEvent) = Unit
 
                         override fun deleteOlderThan(threshold: Instant): Int = 0
                     },
-                ),
-            )
+                )
+            val tokens = listOf(SecretToken(FIXTURE_TOKEN), SecretToken(FIXTURE_REFRESH)).iterator()
+            val credentials =
+                SessionCredentials(
+                    sessions,
+                    tokens::next,
+                    SessionPolicy(Duration.ofDays(30), Duration.ofDays(90), Duration.ofMinutes(15)),
+                    TransactionRunner(TransactionTemplate(NoOpTransactionManager)),
+                    clock,
+                    audit,
+                )
+            return Login(LookupUsers(user), hasher, credentials, clock, audit)
+        }
 
         test("unknown and malformed emails perform exactly one dummy password check") {
             listOf("incorrect-email", "absent@example.com").forEach { raw ->
@@ -106,11 +121,23 @@ class LoginTest :
                     sessions,
                 ).login(email, RawPassword("correct"), request).shouldBeRight()
             hasher.checks shouldBe listOf(Check.REAL)
-            sessions.inserted shouldBe listOf(AuthSession(issued.id, tester.id, issued.token.hash(), time))
+            sessions.inserted shouldBe
+                listOf(AuthSession(issued.id, tester.id, time, time, time.plus(Duration.ofDays(90))))
+            sessions.hashes shouldBe listOf(issued.token.hash(), issued.refreshToken.hash())
         }
     })
 
 private const val FIXTURE_TOKEN = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+private const val FIXTURE_REFRESH = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+
+private object NoOpTransactionManager : PlatformTransactionManager {
+    override fun getTransaction(definition: TransactionDefinition?): TransactionStatus = SimpleTransactionStatus()
+
+    override fun commit(status: TransactionStatus) = Unit
+
+    override fun rollback(status: TransactionStatus) = Unit
+}
 
 private enum class Check { DUMMY, REAL }
 
@@ -158,7 +185,33 @@ private class RecordingSessions : AuthSessionRepository {
         inserted += session
     }
 
-    override fun findActiveByHash(hash: TokenHash) = error("Not used")
+    val hashes = mutableListOf<TokenHash>()
+
+    override fun addCredentials(
+        id: SessionId,
+        accessHash: TokenHash,
+        accessExpiresAt: Instant,
+        refreshHash: TokenHash,
+    ) {
+        hashes += listOf(accessHash, refreshHash)
+    }
+
+    override fun findToken(
+        hash: TokenHash,
+        kind: SessionTokenKind,
+    ): SessionToken? = error("Not used")
+
+    override fun lock(id: SessionId): AuthSession? = error("Not used")
+
+    override fun touch(
+        id: SessionId,
+        at: Instant,
+    ): Unit = error("Not used")
+
+    override fun consumeRefresh(
+        hash: TokenHash,
+        at: Instant,
+    ): Unit = error("Not used")
 
     override fun revoke(
         id: SessionId,

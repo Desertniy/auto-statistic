@@ -31,6 +31,11 @@ management:
     show-components: always
     show-details: never
 app:
+  auth:
+    session:
+      idle-timeout: 30d
+      absolute-timeout: 90d
+      access-token-ttl: 15m
   audit:
     retention: P365D
     purge-cron: "0 30 3 * * *"

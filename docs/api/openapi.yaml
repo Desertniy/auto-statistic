@@ -188,6 +188,17 @@ paths:
               schema:
                 $ref: "#/components/schemas/LoginResponse"
           description: Начата новая сессия
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+              style: simple
+            Set-Cookie:
+              description: "Новый refresh: Secure; HttpOnly; SameSite=Strict; Path=/"
+              schema:
+                type: string
+              style: simple
         "400":
           content:
             application/problem+json:
@@ -255,6 +266,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/EmailNotConfirmedProblemDetail"
           description: Email не подтверждён
+        "415":
+          description: Требуется application/json
       summary: Вход
       tags:
       - auth
@@ -264,11 +277,96 @@ paths:
       responses:
         "204":
           description: Сессия завершена
+          headers:
+            Set-Cookie:
+              description: "Cookie удаляется, если она принадлежит отзываемой сесс\
+                ии"
+              schema:
+                type: string
+              style: simple
         "401":
           $ref: "#/components/responses/Unauthenticated"
       security:
       - bearerAuth: []
       summary: Завершение текущей сессии
+      tags:
+      - auth
+  /api/v1/auth/refresh:
+    post:
+      operationId: refreshSession
+      parameters:
+      - in: header
+        name: X-Session-Refresh
+        required: true
+        schema:
+          type: string
+          enum:
+          - "1"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+          description: Выданы новые учётные данные
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+              style: simple
+            Set-Cookie:
+              description: "Новый refresh: Secure; HttpOnly; SameSite=Strict; Path=/"
+              schema:
+                type: string
+              style: simple
+        "401":
+          content:
+            application/problem+json:
+              examples:
+                unauthenticated:
+                  description: unauthenticated
+                  value:
+                    type: urn:auto-statistic:problem:unauthenticated
+                    status: 401
+                    title: Требуется вход
+                    detail: "Войдите, чтобы продолжить"
+                    code: unauthenticated
+                    instance: /api/v1/auth/refresh
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Продление недоступно
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+              style: simple
+        "403":
+          content:
+            application/problem+json:
+              examples:
+                invalid-refresh-request:
+                  description: invalid-refresh-request
+                  value:
+                    type: urn:auto-statistic:problem:invalid-refresh-request
+                    status: 403
+                    title: Продление запрещено
+                    detail: Укажите заголовок X-Session-Refresh со значением 1.
+                    code: invalid-refresh-request
+                    instance: /api/v1/auth/refresh
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Требуется заголовок X-Session-Refresh со значением 1
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+              style: simple
+      security:
+      - refreshCookie: []
+      summary: Продление учётных данных сессии
       tags:
       - auth
   /api/v1/auth/register:
@@ -536,6 +634,10 @@ components:
         accessToken:
           type: string
           example: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+        sessionId:
+          type: string
+          format: uuid
+          description: Идентификатор сессии для сопоставления состояния клиента
         tokenType:
           type: string
           enum:
@@ -543,6 +645,7 @@ components:
           example: Bearer
       required:
       - accessToken
+      - sessionId
       - tokenType
     MessageResponse:
       type: object
@@ -680,6 +783,10 @@ components:
     bearerAuth:
       bearerFormat: opaque
       description: "Токен из POST /api/v1/auth/login (поле accessToken), заголовок\
-        \ Authorization: Bearer <token>. Действует до выхода."
+        \ Authorization: Bearer <token>. Полномочия ограничены по времени."
       scheme: bearer
       type: http
+    refreshCookie:
+      in: cookie
+      name: __Host-autostat-refresh
+      type: apiKey

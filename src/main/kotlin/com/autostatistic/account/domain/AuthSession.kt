@@ -1,6 +1,5 @@
 package com.autostatistic.account.domain
 
-import com.autostatistic.shared.domain.TokenHash
 import java.time.Instant
 import java.util.UUID
 
@@ -12,8 +11,10 @@ value class SessionId(
 data class AuthSession(
     val id: SessionId,
     val userId: UserId,
-    val tokenHash: TokenHash,
     val createdAt: Instant,
+    val lastActivityAt: Instant,
+    val absoluteExpiresAt: Instant,
+    val revokedAt: Instant? = null,
 )
 
 data class AuthenticatedUser(

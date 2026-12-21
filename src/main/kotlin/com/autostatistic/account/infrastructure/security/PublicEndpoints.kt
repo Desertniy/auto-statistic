@@ -13,6 +13,7 @@ object PublicEndpoints {
             "/api/v1/auth/email-confirmation",
             "/api/v1/auth/email-confirmation/resend",
             "/api/v1/auth/login",
+            "/api/v1/auth/refresh",
         )
 
     val documentationPatterns =
