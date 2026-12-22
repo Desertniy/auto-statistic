@@ -71,6 +71,21 @@ class OpenApiSpecificationTest(
             changePassword.at("/requestBody/required").asBoolean() shouldBe true
             changePassword.at("/responses/204").has("content") shouldBe false
             changePassword.at("/responses/204").has("headers") shouldBe false
+            val forgot = spec.at("/paths/~1api~1v1~1auth~1forgot-password/post")
+            forgot.path("operationId").asString() shouldBe "forgotPassword"
+            forgot.at("/responses").has("503") shouldBe true
+            forgot.at("/responses").has("401") shouldBe false
+            val reset = spec.at("/paths/~1api~1v1~1auth~1reset-password/post")
+            reset.path("operationId").asString() shouldBe "resetPassword"
+            reset.at("/responses/204").has("content") shouldBe false
+            reset.at("/responses/204").has("headers") shouldBe false
+            reset.at("/responses").has("401") shouldBe false
+            val resetRequest = spec.at("/components/schemas/ResetPasswordRequest")
+            listOf("token", "newPassword").forEach { field ->
+                resetRequest.path("required").any { it.asString() == field } shouldBe true
+                resetRequest.at("/properties/$field/writeOnly").asBoolean() shouldBe true
+            }
+            resetRequest.at("/properties/newPassword/format").asString() shouldBe "password"
             val passwordRequest = spec.at("/components/schemas/ChangePasswordRequest")
             listOf("currentPassword", "newPassword").forEach { field ->
                 passwordRequest.path("required").any { it.asString() == field } shouldBe true
@@ -78,12 +93,12 @@ class OpenApiSpecificationTest(
                 passwordRequest.at("/properties/$field/writeOnly").asBoolean() shouldBe true
             }
             spec.path("paths").properties().forEach { (path, operations) ->
-                operations.properties().filter { it.value.has("operationId") }.forEach { (_, operation) ->
+                operations.properties().filter { it.value.has("operationId") }.forEach { (method, operation) ->
                     if (path == "/api/v1/auth/refresh") {
                         operation.path("security").path(0).has("refreshCookie") shouldBe true
                         operation.path("security").path(0).has("bearerAuth") shouldBe false
                         spec.at("/components/securitySchemes/refreshCookie/in").asString() shouldBe "cookie"
-                    } else if (PublicEndpoints.matches(path)) {
+                    } else if (PublicEndpoints.matches(path, method.uppercase())) {
                         operation.has("security") shouldBe false
                     } else {
                         operation.path("security").path(0).has("bearerAuth") shouldBe true
