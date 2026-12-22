@@ -23,8 +23,10 @@ import com.autostatistic.account.api.AccountApiExamples.TOKEN_EXAMPLE
 import com.autostatistic.account.api.AccountApiExamples.TOKEN_REQUIRED
 import com.autostatistic.account.api.AccountApiExamples.USED_DETAIL
 import com.autostatistic.account.api.AccountApiExamples.USED_EXAMPLE
+import com.autostatistic.account.application.CheckAuthQuota
 import com.autostatistic.account.application.ConfirmEmail
 import com.autostatistic.account.application.ResendConfirmation
+import com.autostatistic.account.domain.AuthOperation
 import com.autostatistic.account.domain.ConfirmationError
 import com.autostatistic.shared.api.ApiProblems
 import com.autostatistic.shared.api.FieldError
@@ -63,6 +65,7 @@ data class ResendConfirmationRequest(
 class EmailConfirmationController(
     private val confirmation: ConfirmEmail,
     private val resendConfirmation: ResendConfirmation,
+    private val quota: CheckAuthQuota,
 ) {
     @PostMapping(CONFIRM_PATH, consumes = [APPLICATION_JSON_VALUE])
     @Operation(
@@ -159,13 +162,14 @@ class EmailConfirmationController(
         request: ResendConfirmationRequest,
         @Parameter(hidden = true) context: RequestContext,
     ): ResponseEntity<*> =
-        EmailAddress.parse(request.email.orEmpty()).fold(
-            { validation(it.toFieldError()) },
-            {
-                resendConfirmation.resend(it, request.email.orEmpty(), context)
-                ResponseEntity.accepted().body(MessageResponse(RESEND_ACCEPTED))
-            },
-        )
+        quota.check(AuthOperation.RESEND_CONFIRMATION, context, request.email)?.response()
+            ?: EmailAddress.parse(request.email.orEmpty()).fold(
+                { validation(it.toFieldError()) },
+                {
+                    resendConfirmation.resend(it, request.email.orEmpty(), context)
+                    ResponseEntity.accepted().body(MessageResponse(RESEND_ACCEPTED))
+                },
+            )
 
     private fun validation(error: FieldError): ResponseEntity<ProblemDetail> =
         ResponseEntity.of(ApiProblems.validation(nonEmptyListOf(error))).build()

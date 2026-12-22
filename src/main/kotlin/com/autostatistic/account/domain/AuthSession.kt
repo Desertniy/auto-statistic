@@ -23,6 +23,10 @@ data class AuthenticatedUser(
 )
 
 sealed interface LoginFailure {
+    data class AttemptDenied(
+        val denial: AuthAttemptDenial,
+    ) : LoginFailure
+
     data class UnknownEmail(
         val enteredEmail: String,
     ) : LoginFailure

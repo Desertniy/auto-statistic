@@ -1,8 +1,10 @@
 package com.autostatistic.account.api
 
+import com.autostatistic.account.application.CheckAuthQuota
 import com.autostatistic.account.application.OutdatedField
 import com.autostatistic.account.application.RegisterUser
 import com.autostatistic.account.application.RegistrationError
+import com.autostatistic.account.domain.AuthOperation
 import com.autostatistic.shared.api.ApiProblems
 import com.autostatistic.shared.api.ProblemDetailSchema
 import com.autostatistic.shared.api.ValidationProblemDetailSchema
@@ -30,6 +32,7 @@ import io.swagger.v3.oas.annotations.parameters.RequestBody as ApiRequestBody
 class AuthController(
     private val parser: RegisterRequestParser,
     private val registration: RegisterUser,
+    private val quota: CheckAuthQuota,
 ) {
     @PostMapping("/register", consumes = [APPLICATION_JSON_VALUE])
     @Operation(
@@ -78,24 +81,25 @@ class AuthController(
         request: RegisterRequest,
         @Parameter(hidden = true) context: RequestContext,
     ): ResponseEntity<*> =
-        parser.parse(request, context).fold(
-            { ApiProblems.validation(it).asResponse() },
-            { command ->
-                registration.register(command).fold(
-                    { error ->
-                        when (error) {
-                            is RegistrationError.OutdatedVersions -> {
-                                ApiProblems
-                                    .validation(
-                                        error.fields.map { it.toError() },
-                                    ).asResponse()
+        quota.check(AuthOperation.REGISTER, context, request.email)?.response()
+            ?: parser.parse(request, context).fold(
+                { ApiProblems.validation(it).asResponse() },
+                { command ->
+                    registration.register(command).fold(
+                        { error ->
+                            when (error) {
+                                is RegistrationError.OutdatedVersions -> {
+                                    ApiProblems
+                                        .validation(
+                                            error.fields.map { it.toError() },
+                                        ).asResponse()
+                                }
                             }
-                        }
-                    },
-                    { ResponseEntity.accepted().body(MessageResponse(ACCEPTED_MESSAGE)) },
-                )
-            },
-        )
+                        },
+                        { ResponseEntity.accepted().body(MessageResponse(ACCEPTED_MESSAGE)) },
+                    )
+                },
+            )
 
     private fun ProblemDetail.asResponse(): ResponseEntity<ProblemDetail> = ResponseEntity.of(this).build()
 

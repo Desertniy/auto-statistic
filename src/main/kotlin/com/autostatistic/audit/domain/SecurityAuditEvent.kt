@@ -1,5 +1,6 @@
 package com.autostatistic.audit.domain
 
+import com.autostatistic.shared.domain.EmailAddress
 import com.autostatistic.shared.domain.RequestContext
 import java.time.Instant
 import java.util.UUID
@@ -16,6 +17,12 @@ enum class SecurityEventType {
     PASSWORD_RESET,
     SESSION_EXPIRATION,
     SESSION_REFRESH,
+    LOGIN_RATE_LIMIT,
+    REGISTRATION_RATE_LIMIT,
+    RESEND_CONFIRMATION_RATE_LIMIT,
+    PASSWORD_RESET_REQUEST_RATE_LIMIT,
+    PASSWORD_CHANGE_RATE_LIMIT,
+    LOGIN_LOCKOUT,
 }
 
 enum class SecurityEventOutcome {
@@ -35,6 +42,10 @@ enum class SecurityEventOutcome {
     IDLE_TIMEOUT,
     ABSOLUTE_TIMEOUT,
     REFRESH_REUSED,
+    IP_LIMIT_EXCEEDED,
+    EMAIL_LIMIT_EXCEEDED,
+    LOCKOUT_STARTED,
+    LOCKOUT_ACTIVE,
 }
 
 class SecurityAuditEvent private constructor(
@@ -322,6 +333,16 @@ class SecurityAuditEvent private constructor(
             request: RequestContext,
             at: Instant,
         ): SecurityAuditEvent = SecurityAuditEvent(at, SecurityEventType.PASSWORD_RESET, outcome, userId, null, request)
+
+        fun authAttemptLimit(
+            type: SecurityEventType,
+            outcome: SecurityEventOutcome,
+            userId: UUID?,
+            email: EmailAddress?,
+            request: RequestContext,
+            at: Instant,
+        ): SecurityAuditEvent =
+            SecurityAuditEvent(at, type, outcome, userId, email?.value?.takeIf { userId == null }, request)
 
         private fun auditEmail(enteredEmail: String): String {
             // PostgreSQL text cannot contain a NUL. Keep the remaining input for investigation.

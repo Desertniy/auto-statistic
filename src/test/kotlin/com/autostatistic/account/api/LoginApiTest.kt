@@ -66,7 +66,7 @@ class LoginApiTest(
             existing.responseBody shouldBe unknown.responseBody
             existing.responseBody?.get("code") shouldBe AccountApiExamples.INVALID_CREDENTIALS
             val samples =
-                List(5) {
+                List(4) {
                     measureTime { api.login(email, "другой пароль").status shouldBe HttpStatus.UNAUTHORIZED } to
                         measureTime { api.login(missing, "другой пароль").status shouldBe HttpStatus.UNAUTHORIZED }
                 }

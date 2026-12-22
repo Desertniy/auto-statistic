@@ -78,6 +78,49 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "415":
           description: Требуется application/json
+        "429":
+          content:
+            application/problem+json:
+              examples:
+                too-many-attempts:
+                  value:
+                    code: too-many-attempts
+                    detail: Повторите позже.
+                    instance: /api/v1/auth/change-password
+                    status: 429
+                    title: Слишком много попыток
+                    type: urn:auto-statistic:problem:too-many-attempts
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Слишком много попыток
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                example: no-store
+            Retry-After:
+              description: Число секунд до следующей попытки
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                auth-attempt-check-unavailable:
+                  value:
+                    code: auth-attempt-check-unavailable
+                    detail: Повторите позже.
+                    instance: /api/v1/auth/change-password
+                    status: 503
+                    title: Запрос временно недоступен
+                    type: urn:auto-statistic:problem:auth-attempt-check-unavailable
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Запрос временно недоступен
       security:
       - bearerAuth: []
       summary: Смена пароля
@@ -219,6 +262,49 @@ paths:
                 - $ref: "#/components/schemas/ProblemDetail"
           description: "Ошибка поля email (REQUIRED, INVALID_FORMAT, TOO_LONG) или\
             \ некорректный JSON"
+        "429":
+          content:
+            application/problem+json:
+              examples:
+                too-many-attempts:
+                  value:
+                    code: too-many-attempts
+                    detail: Повторите позже.
+                    instance: /api/v1/auth/email-confirmation/resend
+                    status: 429
+                    title: Слишком много попыток
+                    type: urn:auto-statistic:problem:too-many-attempts
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Слишком много попыток
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                example: no-store
+            Retry-After:
+              description: Число секунд до следующей попытки
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                auth-attempt-check-unavailable:
+                  value:
+                    code: auth-attempt-check-unavailable
+                    detail: Повторите позже.
+                    instance: /api/v1/auth/email-confirmation/resend
+                    status: 503
+                    title: Запрос временно недоступен
+                    type: urn:auto-statistic:problem:auth-attempt-check-unavailable
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Запрос временно недоступен
       summary: Повторная отправка письма подтверждения
       tags:
       - auth
@@ -284,10 +370,46 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
           description: Неподдерживаемый тип содержимого
+        "429":
+          content:
+            application/problem+json:
+              examples:
+                too-many-attempts:
+                  value:
+                    code: too-many-attempts
+                    detail: Повторите позже.
+                    instance: /api/v1/auth/forgot-password
+                    status: 429
+                    title: Слишком много попыток
+                    type: urn:auto-statistic:problem:too-many-attempts
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Слишком много попыток
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                example: no-store
+            Retry-After:
+              description: Число секунд до следующей попытки
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
         "503":
           content:
             application/problem+json:
               examples:
+                auth-attempt-check-unavailable:
+                  value:
+                    code: auth-attempt-check-unavailable
+                    detail: Повторите позже.
+                    instance: /api/v1/auth/forgot-password
+                    status: 503
+                    title: Запрос временно недоступен
+                    type: urn:auto-statistic:problem:auth-attempt-check-unavailable
                 password-recovery-unavailable:
                   description: password-recovery-unavailable
                   value:
@@ -402,6 +524,49 @@ paths:
           description: Email не подтверждён
         "415":
           description: Требуется application/json
+        "429":
+          content:
+            application/problem+json:
+              examples:
+                too-many-attempts:
+                  value:
+                    code: too-many-attempts
+                    detail: Повторите позже.
+                    instance: /api/v1/auth/login
+                    status: 429
+                    title: Слишком много попыток
+                    type: urn:auto-statistic:problem:too-many-attempts
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Слишком много попыток
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                example: no-store
+            Retry-After:
+              description: Число секунд до следующей попытки
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                auth-attempt-check-unavailable:
+                  value:
+                    code: auth-attempt-check-unavailable
+                    detail: Повторите позже.
+                    instance: /api/v1/auth/login
+                    status: 503
+                    title: Запрос временно недоступен
+                    type: urn:auto-statistic:problem:auth-attempt-check-unavailable
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Запрос временно недоступен
       summary: Вход
       tags:
       - auth
@@ -610,6 +775,49 @@ paths:
             | `privacyPolicyAccepted` | `ACCEPTANCE_REQUIRED` |
             | `privacyPolicyVersionId` | `REQUIRED`, `NOT_CURRENT_VERSION` |
             | `consentVersionId` | `REQUIRED`, `NOT_CURRENT_VERSION` |
+        "429":
+          content:
+            application/problem+json:
+              examples:
+                too-many-attempts:
+                  value:
+                    code: too-many-attempts
+                    detail: Повторите позже.
+                    instance: /api/v1/auth/register
+                    status: 429
+                    title: Слишком много попыток
+                    type: urn:auto-statistic:problem:too-many-attempts
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Слишком много попыток
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                example: no-store
+            Retry-After:
+              description: Число секунд до следующей попытки
+              required: true
+              schema:
+                type: integer
+                format: int32
+                minimum: 1
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                auth-attempt-check-unavailable:
+                  value:
+                    code: auth-attempt-check-unavailable
+                    detail: Повторите позже.
+                    instance: /api/v1/auth/register
+                    status: 503
+                    title: Запрос временно недоступен
+                    type: urn:auto-statistic:problem:auth-attempt-check-unavailable
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Запрос временно недоступен
       summary: Регистрация с согласием на обработку ПДн
       tags:
       - auth

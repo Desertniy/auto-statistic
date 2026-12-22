@@ -1,3 +1,5 @@
+server:
+  forward-headers-strategy: none
 spring:
   application.name: auto-statistic
   mvc.problemdetails.enabled: true
