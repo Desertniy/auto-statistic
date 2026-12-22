@@ -11,6 +11,7 @@ enum class SecurityEventType {
     LOGIN,
     LOGOUT,
     LOGOUT_ALL,
+    PASSWORD_CHANGE,
     SESSION_EXPIRATION,
     SESSION_REFRESH,
 }
@@ -25,6 +26,8 @@ enum class SecurityEventOutcome {
     SKIPPED_ALREADY_CONFIRMED,
     SKIPPED_UNKNOWN_EMAIL,
     INVALID_PASSWORD,
+    INVALID_INPUT,
+    SESSION_INVALID,
     EMAIL_NOT_CONFIRMED,
     UNKNOWN_EMAIL,
     IDLE_TIMEOUT,
@@ -287,6 +290,14 @@ class SecurityAuditEvent private constructor(
                 revokedSessionCount,
             )
         }
+
+        fun passwordChange(
+            userId: UUID,
+            outcome: SecurityEventOutcome,
+            request: RequestContext,
+            at: Instant,
+        ): SecurityAuditEvent =
+            SecurityAuditEvent(at, SecurityEventType.PASSWORD_CHANGE, outcome, userId, null, request)
 
         private fun auditEmail(enteredEmail: String): String {
             // PostgreSQL text cannot contain a NUL. Keep the remaining input for investigation.

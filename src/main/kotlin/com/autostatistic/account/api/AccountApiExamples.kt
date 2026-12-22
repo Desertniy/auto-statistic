@@ -72,6 +72,14 @@ internal object AccountApiExamples {
         {"type":"${PROBLEM_URN}$INVALID_CREDENTIALS","title":"$LOGIN_DENIED_TITLE","status":401,
         "detail":"$LOGIN_DENIED_DETAIL","instance":"/api/v1/auth/login","code":"$INVALID_CREDENTIALS"}
     """
+    const val CHANGE_PASSWORD_VALIDATION = """
+        $VALIDATION_HEADER "instance":"/api/v1/auth/change-password",
+        "errors":[{"field":"currentPassword","code":"CURRENT_PASSWORD_INVALID","message":"Текущий пароль неверен"}]}
+    """
+    const val CHANGE_PASSWORD_MALFORMED = """
+        {"type":"about:blank","title":"Bad Request","status":400,
+        "detail":"Failed to read request","instance":"/api/v1/auth/change-password"}
+    """
     const val LOGIN_UNCONFIRMED = """
         {"type":"${PROBLEM_URN}$EMAIL_NOT_CONFIRMED","title":"$LOGIN_UNCONFIRMED_TITLE","status":403,
         "detail":"$LOGIN_UNCONFIRMED_DETAIL","instance":"/api/v1/auth/login","code":"$EMAIL_NOT_CONFIRMED",

@@ -31,6 +31,14 @@ class AccountEmails(
         )
     }
 
+    fun passwordChanged(to: EmailAddress): EmailMessage =
+        EmailMessage(
+            to,
+            EmailKind("password-changed"),
+            "Пароль в Auto Statistics изменён",
+            "Пароль вашего аккаунта изменён. Если вы его не меняли, воспользуйтесь восстановлением пароля.",
+        )
+
     fun registrationAttempt(to: EmailAddress): EmailMessage =
         EmailMessage(
             to,

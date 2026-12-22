@@ -1,6 +1,7 @@
 package com.autostatistic.account.api
 
 import arrow.core.toNonEmptyListOrNull
+import com.autostatistic.account.application.ChangePassword
 import com.autostatistic.account.application.IssuedSession
 import com.autostatistic.account.application.Login
 import com.autostatistic.account.application.Logout
@@ -70,6 +71,7 @@ class SessionController(
     private val logout: Logout,
     private val logoutAll: LogoutAll,
     private val refreshSession: RefreshSession,
+    private val changePassword: ChangePassword,
 ) {
     @PostMapping("/api/v1/auth/login", consumes = [APPLICATION_JSON_VALUE])
     @Operation(operationId = "login", tags = ["auth"], summary = "Вход", description = LOGIN_DESCRIPTION)
@@ -255,15 +257,53 @@ class SessionController(
         @Parameter(hidden = true) context: RequestContext,
     ): ResponseEntity<*> =
         logoutAll.logout(principal, cookie, context).fold(
-            {
-                ResponseEntity
-                    .status(HttpStatus.UNAUTHORIZED)
-                    .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
-                    .contentType(APPLICATION_PROBLEM_JSON)
-                    .body(ApiProblems.unauthenticated())
-            },
+            { unauthenticatedResponse() },
             ::logoutResponse,
         )
+
+    @PostMapping("/api/v1/auth/change-password", consumes = [APPLICATION_JSON_VALUE])
+    @Operation(operationId = "changePassword", tags = ["auth"], summary = "Смена пароля")
+    @ApiResponse(responseCode = "204", description = "Пароль изменён, текущая сессия сохранена", content = [Content()])
+    @ApiResponse(
+        responseCode = "400",
+        description = CHANGE_PASSWORD_BAD_REQUEST,
+        content = [
+            Content(
+                mediaType = APPLICATION_PROBLEM_JSON_VALUE,
+                schema = Schema(anyOf = [ValidationProblemDetailSchema::class, ProblemDetailSchema::class]),
+                examples = [
+                    ExampleObject(name = "validation-failed", value = AccountApiExamples.CHANGE_PASSWORD_VALIDATION),
+                    ExampleObject(name = "malformed-json", value = AccountApiExamples.CHANGE_PASSWORD_MALFORMED),
+                ],
+            ),
+        ],
+    )
+    @ApiResponse(responseCode = "415", description = "Требуется application/json", content = [Content()])
+    fun changePassword(
+        @Parameter(hidden = true) @AuthenticationPrincipal principal: AuthenticatedUser,
+        @RequestBody request: ChangePasswordRequest,
+        @Parameter(hidden = true) context: RequestContext,
+    ): ResponseEntity<*> =
+        changePassword
+            .change(
+                principal,
+                request.currentPassword?.let(::RawPassword),
+                request.newPassword?.let(::RawPassword),
+                context,
+            ).fold(
+                { failure ->
+                    failure.fieldErrors()?.let { ResponseEntity.of(ApiProblems.validation(it)).build<ProblemDetail>() }
+                        ?: unauthenticatedResponse()
+                },
+                { ResponseEntity.noContent().build<Void>() },
+            )
+
+    private fun unauthenticatedResponse(): ResponseEntity<ProblemDetail> =
+        ResponseEntity
+            .status(HttpStatus.UNAUTHORIZED)
+            .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
+            .contentType(APPLICATION_PROBLEM_JSON)
+            .body(ApiProblems.unauthenticated())
 
     private fun logoutResponse(clearCookie: Boolean): ResponseEntity<Void> {
         val response = ResponseEntity.noContent()
@@ -319,6 +359,10 @@ class SessionController(
         const val REFRESH_COOKIE = "__Host-autostat-refresh"
         const val REFRESH_SCHEME = "refreshCookie"
         private const val REFRESH_HEADER = "X-Session-Refresh"
+        private const val CHANGE_PASSWORD_BAD_REQUEST =
+            "Ошибки полей (validation-failed): currentPassword — REQUIRED, CURRENT_PASSWORD_INVALID. " +
+                "newPassword — REQUIRED, TOO_SHORT, TOO_LONG, EQUALS_EMAIL, COMMON_PASSWORD, SAME_AS_CURRENT. " +
+                "Некорректный JSON или отсутствующее тело — стандартный ProblemDetail без списка полей."
         private const val NO_STORE = "no-store"
         private const val REFRESH_COOKIE_ISSUE = "Новый refresh: Secure; HttpOnly; SameSite=Strict; Path=/"
         private const val REFRESH_COOKIE_CLEAR = "Cookie удаляется, если она принадлежит отзываемой сессии"

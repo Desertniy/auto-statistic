@@ -130,16 +130,19 @@ class JdbcAuthSessionRepository(
     override fun revokeForUser(
         userId: UserId,
         at: Instant,
+        except: SessionId?,
     ): List<SessionId> =
         jdbc
             .sql(
                 """
                 UPDATE auth_session SET revoked_at = :at
                 WHERE user_id = :userId AND revoked_at IS NULL
+                    AND id IS DISTINCT FROM CAST(:except AS uuid)
                 RETURNING id
                 """.trimIndent(),
             ).param("userId", userId.value)
             .param("at", at.utc())
+            .param("except", except?.value)
             .query { row, _ -> SessionId(row.getObject("id", UUID::class.java)) }
             .list()
 

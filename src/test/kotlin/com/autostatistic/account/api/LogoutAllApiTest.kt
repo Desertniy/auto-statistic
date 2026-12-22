@@ -227,7 +227,7 @@ class LogoutAllApiTest(
         }
     })
 
-private fun <A, B> orderedRequests(
+internal fun <A, B> orderedRequests(
     transactions: TransactionRunner,
     jdbc: JdbcClient,
     lock: String,

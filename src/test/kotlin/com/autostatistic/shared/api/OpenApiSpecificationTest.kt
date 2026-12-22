@@ -66,6 +66,17 @@ class OpenApiSpecificationTest(
             logoutAll.has("requestBody") shouldBe false
             logoutAll.at("/responses/204/headers/Set-Cookie/schema/type").asString() shouldBe "string"
             logoutAll.at("/responses/204").has("content") shouldBe false
+            val changePassword = spec.at("/paths/~1api~1v1~1auth~1change-password/post")
+            changePassword.path("operationId").asString() shouldBe "changePassword"
+            changePassword.at("/requestBody/required").asBoolean() shouldBe true
+            changePassword.at("/responses/204").has("content") shouldBe false
+            changePassword.at("/responses/204").has("headers") shouldBe false
+            val passwordRequest = spec.at("/components/schemas/ChangePasswordRequest")
+            listOf("currentPassword", "newPassword").forEach { field ->
+                passwordRequest.path("required").any { it.asString() == field } shouldBe true
+                passwordRequest.at("/properties/$field/format").asString() shouldBe "password"
+                passwordRequest.at("/properties/$field/writeOnly").asBoolean() shouldBe true
+            }
             spec.path("paths").properties().forEach { (path, operations) ->
                 operations.properties().filter { it.value.has("operationId") }.forEach { (_, operation) ->
                     if (path == "/api/v1/auth/refresh") {

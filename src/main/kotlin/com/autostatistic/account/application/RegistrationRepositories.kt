@@ -3,6 +3,7 @@ package com.autostatistic.account.application
 import arrow.core.Either
 import com.autostatistic.account.domain.Consent
 import com.autostatistic.account.domain.EmailVerificationToken
+import com.autostatistic.account.domain.PasswordHash
 import com.autostatistic.account.domain.User
 import com.autostatistic.account.domain.UserId
 import com.autostatistic.shared.domain.EmailAddress
@@ -20,6 +21,11 @@ interface UserRepository {
     fun lockById(id: UserId): Boolean
 
     fun insert(user: User): Either<EmailTaken, Unit>
+
+    fun updatePasswordHash(
+        userId: UserId,
+        hash: PasswordHash,
+    )
 
     fun findByEmailForUpdate(email: EmailAddress): User?
 

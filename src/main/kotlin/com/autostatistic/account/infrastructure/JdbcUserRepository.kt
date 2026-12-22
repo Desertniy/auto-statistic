@@ -38,6 +38,19 @@ class JdbcUserRepository(
             .optional()
             .orElse(null)
 
+    override fun updatePasswordHash(
+        userId: UserId,
+        hash: PasswordHash,
+    ) {
+        val updated =
+            jdbc
+                .sql("UPDATE app_user SET password_hash = :hash WHERE id = :id")
+                .param("id", userId.value)
+                .param("hash", hash.value)
+                .update()
+        check(updated == 1) { "Password update did not affect exactly one account" }
+    }
+
     override fun findByEmail(email: EmailAddress): User? = findByEmail(email, SELECT_BY_EMAIL)
 
     override fun findByEmailForUpdate(email: EmailAddress): User? = findByEmail(email, "$SELECT_BY_EMAIL FOR UPDATE")

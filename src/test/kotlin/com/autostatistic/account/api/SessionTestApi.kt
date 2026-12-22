@@ -88,7 +88,7 @@ internal class SessionTestApi(
     ) = post("/api/v1/auth/logout-all", authorization = token?.let { "Bearer $it" }, refreshCookie = refreshCookie)
 }
 
-private const val SESSION_TEST_PASSWORD = "Длинный пароль с пробелами"
+internal const val SESSION_TEST_PASSWORD = "Длинный пароль с пробелами"
 
 internal fun sessionRegistration(
     email: String,

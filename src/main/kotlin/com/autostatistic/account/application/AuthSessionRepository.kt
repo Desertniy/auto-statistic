@@ -52,5 +52,6 @@ interface AuthSessionRepository {
     fun revokeForUser(
         userId: UserId,
         at: Instant,
+        except: SessionId? = null,
     ): List<SessionId>
 }

@@ -60,6 +60,6 @@ class Login(
             ensure(hasher.matches(password, user.passwordHash)) { LoginFailure.WrongPassword(user.id) }
             ensure(user.isEmailConfirmed) { LoginFailure.EmailNotConfirmed(user.id) }
 
-            credentials.start(user.id)
+            credentials.start(user.id, user.passwordHash).bind()
         }
 }
