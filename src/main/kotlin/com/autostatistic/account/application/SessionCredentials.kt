@@ -1,8 +1,12 @@
 package com.autostatistic.account.application
 
 import arrow.core.Either
+import arrow.core.raise.either
+import arrow.core.raise.ensure
 import com.autostatistic.account.domain.AuthSession
 import com.autostatistic.account.domain.AuthenticatedUser
+import com.autostatistic.account.domain.LoginFailure
+import com.autostatistic.account.domain.PasswordHash
 import com.autostatistic.account.domain.SessionExpiry
 import com.autostatistic.account.domain.SessionId
 import com.autostatistic.account.domain.SessionPolicy
@@ -37,18 +41,20 @@ class SessionCredentials(
     private val audit: SecurityAuditLog,
     private val users: UserRepository,
 ) {
-    fun start(userId: UserId): IssuedSession =
-        checkNotNull(
-            transactions
-                .inTransaction<Nothing, IssuedSession> {
-                    check(users.lockById(userId)) { "Session account is missing" }
-                    val at = clock.instant()
-                    val session =
-                        AuthSession(SessionId(UUID.randomUUID()), userId, at, at, at.plus(policy.absoluteTimeout))
-                    sessions.insert(session)
-                    Either.Right(issue(session, at))
-                }.getOrNull(),
-        )
+    fun start(
+        userId: UserId,
+        verifiedHash: PasswordHash,
+    ): Either<LoginFailure.WrongPassword, IssuedSession> =
+        transactions.inTransaction {
+            either {
+                ensure(users.lockById(userId)) { LoginFailure.WrongPassword(userId) }
+                ensure(users.findById(userId)?.passwordHash == verifiedHash) { LoginFailure.WrongPassword(userId) }
+                val at = clock.instant()
+                val session = AuthSession(SessionId(UUID.randomUUID()), userId, at, at, at.plus(policy.absoluteTimeout))
+                sessions.insert(session)
+                issue(session, at)
+            }
+        }
 
     fun authenticate(
         token: SecretToken,

@@ -68,29 +68,8 @@ class RegisterRequestParser(
                 ensureNotNull(raw?.takeIf(String::isNotEmpty)) { FieldError("password", "REQUIRED", "Укажите пароль") }
             PasswordPolicy
                 .validate(RawPassword(value), email, commonPasswords)
-                .mapLeft { violation ->
-                    when (violation) {
-                        PasswordViolation.TooShort -> {
-                            FieldError("password", "TOO_SHORT", "Пароль не короче 12 символов")
-                        }
-
-                        PasswordViolation.TooLong -> {
-                            FieldError("password", "TOO_LONG", "Пароль не длиннее 128 символов")
-                        }
-
-                        PasswordViolation.EqualsEmail -> {
-                            FieldError(
-                                "password",
-                                "EQUALS_EMAIL",
-                                "Пароль не должен совпадать с email",
-                            )
-                        }
-
-                        PasswordViolation.Common -> {
-                            FieldError("password", "COMMON_PASSWORD", COMMON_PASSWORD_MESSAGE)
-                        }
-                    }
-                }.bind()
+                .mapLeft { it.fieldError("password") }
+                .bind()
         }
 
     private fun parseVersion(
@@ -106,8 +85,6 @@ class RegisterRequestParser(
         }
 
     private companion object {
-        const val COMMON_PASSWORD_MESSAGE =
-            "Этот пароль слишком распространён или встречался в утечках, выберите другой"
         val CONSENT_REQUIRED =
             FieldError(
                 "personalDataConsent",
@@ -121,3 +98,26 @@ class RegisterRequestParser(
 
 internal fun outdatedVersion(field: String): FieldError =
     FieldError(field, "NOT_CURRENT_VERSION", "Примите актуальную версию документа")
+
+internal fun PasswordViolation.fieldError(field: String): FieldError =
+    when (this) {
+        PasswordViolation.TooShort -> {
+            FieldError(field, "TOO_SHORT", "Пароль не короче 12 символов")
+        }
+
+        PasswordViolation.TooLong -> {
+            FieldError(field, "TOO_LONG", "Пароль не длиннее 128 символов")
+        }
+
+        PasswordViolation.EqualsEmail -> {
+            FieldError(field, "EQUALS_EMAIL", "Пароль не должен совпадать с email")
+        }
+
+        PasswordViolation.Common -> {
+            FieldError(
+                field,
+                "COMMON_PASSWORD",
+                "Этот пароль слишком распространён или встречался в утечках, выберите другой",
+            )
+        }
+    }

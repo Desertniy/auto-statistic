@@ -1,6 +1,7 @@
 package com.autostatistic.audit.application
 
 import com.autostatistic.audit.domain.SecurityAuditEvent
+import com.autostatistic.audit.domain.SecurityEventOutcome
 import com.autostatistic.shared.domain.RequestContext
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -10,6 +11,13 @@ import java.util.UUID
 enum class SessionExpirationReason {
     IDLE_TIMEOUT,
     ABSOLUTE_TIMEOUT,
+}
+
+enum class PasswordChangeOutcome {
+    SUCCESS,
+    INVALID_PASSWORD,
+    INVALID_INPUT,
+    SESSION_INVALID,
 }
 
 interface SecurityAuditRepository {
@@ -128,6 +136,22 @@ class SecurityAuditLog(
         request: RequestContext,
         at: Instant,
     ) = record(SecurityAuditEvent.loggedOutAll(userId, revokedSessionCount, request, at))
+
+    fun passwordChange(
+        userId: UUID,
+        outcome: PasswordChangeOutcome,
+        request: RequestContext,
+        at: Instant,
+    ) {
+        val auditOutcome =
+            when (outcome) {
+                PasswordChangeOutcome.SUCCESS -> SecurityEventOutcome.SUCCESS
+                PasswordChangeOutcome.INVALID_PASSWORD -> SecurityEventOutcome.INVALID_PASSWORD
+                PasswordChangeOutcome.INVALID_INPUT -> SecurityEventOutcome.INVALID_INPUT
+                PasswordChangeOutcome.SESSION_INVALID -> SecurityEventOutcome.SESSION_INVALID
+            }
+        record(SecurityAuditEvent.passwordChange(userId, auditOutcome, request, at))
+    }
 
     fun sessionExpired(
         userId: UUID,

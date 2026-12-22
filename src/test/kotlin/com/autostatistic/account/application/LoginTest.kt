@@ -166,7 +166,12 @@ private class LookupUsers(
 ) : UserRepository {
     override fun findByEmail(email: EmailAddress): User? = user?.takeIf { it.email == email }
 
-    override fun findById(id: UserId): User? = error("Not used")
+    override fun findById(id: UserId): User? = user?.takeIf { it.id == id }
+
+    override fun updatePasswordHash(
+        userId: UserId,
+        hash: PasswordHash,
+    ): Unit = error("Not used")
 
     override fun lockById(id: UserId): Boolean = user?.id == id
 
@@ -225,5 +230,6 @@ private class RecordingSessions : AuthSessionRepository {
     override fun revokeForUser(
         userId: UserId,
         at: Instant,
+        except: SessionId?,
     ): List<SessionId> = error("Not used")
 }
