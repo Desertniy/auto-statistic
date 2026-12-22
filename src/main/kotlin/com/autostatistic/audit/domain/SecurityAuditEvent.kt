@@ -12,6 +12,8 @@ enum class SecurityEventType {
     LOGOUT,
     LOGOUT_ALL,
     PASSWORD_CHANGE,
+    PASSWORD_RESET_REQUEST,
+    PASSWORD_RESET,
     SESSION_EXPIRATION,
     SESSION_REFRESH,
 }
@@ -298,6 +300,28 @@ class SecurityAuditEvent private constructor(
             at: Instant,
         ): SecurityAuditEvent =
             SecurityAuditEvent(at, SecurityEventType.PASSWORD_CHANGE, outcome, userId, null, request)
+
+        fun passwordResetRequested(
+            userId: UUID?,
+            email: String,
+            request: RequestContext,
+            at: Instant,
+        ): SecurityAuditEvent =
+            SecurityAuditEvent(
+                at,
+                SecurityEventType.PASSWORD_RESET_REQUEST,
+                if (userId == null) SecurityEventOutcome.UNKNOWN_EMAIL else SecurityEventOutcome.SUCCESS,
+                userId,
+                if (userId == null) auditEmail(email) else null,
+                request,
+            )
+
+        fun passwordReset(
+            userId: UUID?,
+            outcome: SecurityEventOutcome,
+            request: RequestContext,
+            at: Instant,
+        ): SecurityAuditEvent = SecurityAuditEvent(at, SecurityEventType.PASSWORD_RESET, outcome, userId, null, request)
 
         private fun auditEmail(enteredEmail: String): String {
             // PostgreSQL text cannot contain a NUL. Keep the remaining input for investigation.

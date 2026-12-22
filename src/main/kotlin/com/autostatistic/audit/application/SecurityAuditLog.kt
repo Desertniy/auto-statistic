@@ -20,6 +20,13 @@ enum class PasswordChangeOutcome {
     SESSION_INVALID,
 }
 
+enum class PasswordResetOutcome {
+    SUCCESS,
+    INVALID_TOKEN,
+    EXPIRED_TOKEN,
+    INVALID_INPUT,
+}
+
 interface SecurityAuditRepository {
     fun insert(event: SecurityAuditEvent)
 
@@ -151,6 +158,29 @@ class SecurityAuditLog(
                 PasswordChangeOutcome.SESSION_INVALID -> SecurityEventOutcome.SESSION_INVALID
             }
         record(SecurityAuditEvent.passwordChange(userId, auditOutcome, request, at))
+    }
+
+    fun passwordResetRequested(
+        userId: UUID?,
+        email: String,
+        request: RequestContext,
+        at: Instant,
+    ) = record(SecurityAuditEvent.passwordResetRequested(userId, email, request, at))
+
+    fun passwordReset(
+        userId: UUID?,
+        outcome: PasswordResetOutcome,
+        request: RequestContext,
+        at: Instant,
+    ) {
+        val mapped =
+            when (outcome) {
+                PasswordResetOutcome.SUCCESS -> SecurityEventOutcome.SUCCESS
+                PasswordResetOutcome.INVALID_TOKEN -> SecurityEventOutcome.INVALID_TOKEN
+                PasswordResetOutcome.EXPIRED_TOKEN -> SecurityEventOutcome.TOKEN_EXPIRED
+                PasswordResetOutcome.INVALID_INPUT -> SecurityEventOutcome.INVALID_INPUT
+            }
+        record(SecurityAuditEvent.passwordReset(userId, mapped, request, at))
     }
 
     fun sessionExpired(

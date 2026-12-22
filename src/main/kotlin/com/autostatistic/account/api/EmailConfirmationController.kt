@@ -170,13 +170,6 @@ class EmailConfirmationController(
     private fun validation(error: FieldError): ResponseEntity<ProblemDetail> =
         ResponseEntity.of(ApiProblems.validation(nonEmptyListOf(error))).build()
 
-    private fun EmailAddressError.toFieldError(): FieldError =
-        when (this) {
-            EmailAddressError.Blank -> FieldError("email", "REQUIRED", "Укажите email")
-            EmailAddressError.InvalidFormat -> FieldError("email", "INVALID_FORMAT", BAD_EMAIL_FORMAT)
-            EmailAddressError.TooLong -> FieldError("email", "TOO_LONG", "Email не длиннее 254 символов")
-        }
-
     private fun ConfirmationError.toProblem(): ProblemDetail =
         when (this) {
             ConfirmationError.Invalid -> {
@@ -192,3 +185,10 @@ class EmailConfirmationController(
             }
         }
 }
+
+internal fun EmailAddressError.toFieldError(): FieldError =
+    when (this) {
+        EmailAddressError.Blank -> FieldError("email", "REQUIRED", "Укажите email")
+        EmailAddressError.InvalidFormat -> FieldError("email", "INVALID_FORMAT", BAD_EMAIL_FORMAT)
+        EmailAddressError.TooLong -> FieldError("email", "TOO_LONG", "Email не длиннее 254 символов")
+    }

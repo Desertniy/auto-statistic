@@ -21,8 +21,8 @@ class SecuredOperationsOpenApiCustomizer : OpenApiCustomizer {
                 .name(SessionController.REFRESH_COOKIE),
         )
         openApi.paths.orEmpty().forEach { (path, item) ->
-            if (!PublicEndpoints.matches(path)) {
-                item.readOperations().forEach { operation ->
+            item.readOperationsMap().forEach { (method, operation) ->
+                if (!PublicEndpoints.matches(path, method.name)) {
                     operation.addSecurityItem(SecurityRequirement().addList(OpenApiConfiguration.BEARER_SCHEME))
                     val responses = operation.responses ?: ApiResponses().also { operation.responses = it }
                     responses.putIfAbsent(

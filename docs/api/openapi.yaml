@@ -222,6 +222,86 @@ paths:
       summary: Повторная отправка письма подтверждения
       tags:
       - auth
+  /api/v1/auth/forgot-password:
+    post:
+      operationId: forgotPassword
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForgotPasswordRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                message: "Если аккаунт существует, мы отправили письмо."
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+          description: Запрос принят. Ответ одинаков для любого корректного email.
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                malformed-json:
+                  description: malformed-json
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: Failed to read request
+                validation-failed:
+                  description: validation-failed
+                  value:
+                    type: urn:auto-statistic:problem:validation-failed
+                    title: Некорректные данные
+                    status: 400
+                    detail: Проверьте поля запроса
+                    code: validation-failed
+                    instance: /api/v1/auth/email-confirmation/resend
+                    errors:
+                    - field: email
+                      code: INVALID_FORMAT
+                      message: Некорректный формат email
+              schema:
+                anyOf:
+                - $ref: "#/components/schemas/ValidationProblemDetail"
+                - $ref: "#/components/schemas/ProblemDetail"
+          description: "Ошибка email (REQUIRED, INVALID_FORMAT, TOO_LONG) или неко\
+            рректный JSON"
+        "415":
+          content:
+            application/problem+json:
+              examples:
+                unsupported-media-type:
+                  description: unsupported-media-type
+                  value:
+                    type: about:blank
+                    title: Unsupported Media Type
+                    status: 415
+                    detail: Content-Type is not supported.
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Неподдерживаемый тип содержимого
+        "503":
+          content:
+            application/problem+json:
+              examples:
+                password-recovery-unavailable:
+                  description: password-recovery-unavailable
+                  value:
+                    type: urn:auto-statistic:problem:password-recovery-unavailable
+                    title: Восстановление пароля временно недоступно
+                    status: 503
+                    detail: Повторите запрос позже
+                    code: password-recovery-unavailable
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Запрос временно невозможно принять
+      summary: Запросить ссылку восстановления пароля
+      tags:
+      - auth
   /api/v1/auth/login:
     post:
       description: Ответ 401 одинаков для неизвестного email и неверного пароля.
@@ -533,6 +613,81 @@ paths:
       summary: Регистрация с согласием на обработку ПДн
       tags:
       - auth
+  /api/v1/auth/reset-password:
+    post:
+      operationId: resetPassword
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordRequest"
+        required: true
+      responses:
+        "204":
+          description: "Пароль изменён, прежние сессии отозваны"
+        "400":
+          content:
+            application/problem+json:
+              examples:
+                link-expired:
+                  description: link-expired
+                  value:
+                    type: urn:auto-statistic:problem:link-expired
+                    title: Срок действия ссылки истёк
+                    status: 400
+                    detail: Срок действия ссылки истёк
+                    code: link-expired
+                link-invalid:
+                  description: link-invalid
+                  value:
+                    type: urn:auto-statistic:problem:link-invalid
+                    title: Ссылка недействительна
+                    status: 400
+                    detail: Ссылка недействительна
+                    code: link-invalid
+                malformed-json:
+                  description: malformed-json
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: Failed to read request
+                validation-failed:
+                  description: validation-failed
+                  value:
+                    type: urn:auto-statistic:problem:validation-failed
+                    title: Некорректные данные
+                    status: 400
+                    detail: Проверьте поля запроса
+                    code: validation-failed
+                    errors:
+                    - field: newPassword
+                      code: REQUIRED
+                      message: Укажите новый пароль
+              schema:
+                anyOf:
+                - $ref: "#/components/schemas/ValidationProblemDetail"
+                - $ref: "#/components/schemas/ProblemDetail"
+          description: "Недействительная или истёкшая ссылка, некорректный JSON ил\
+            и ошибка поля newPassword (REQUIRED, TOO_SHORT, TOO_LONG, EQUALS_EMAIL,\
+            \ COMMON_PASSWORD, SAME_AS_CURRENT)"
+        "415":
+          content:
+            application/problem+json:
+              examples:
+                unsupported-media-type:
+                  description: unsupported-media-type
+                  value:
+                    type: about:blank
+                    title: Unsupported Media Type
+                    status: 415
+                    detail: Content-Type is not supported.
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: Неподдерживаемый тип содержимого
+      summary: Установить новый пароль по ссылке
+      tags:
+      - auth
   /api/v1/legal-documents/current:
     get:
       operationId: getCurrentLegalDocuments
@@ -683,6 +838,16 @@ components:
       - code
       - field
       - message
+    ForgotPasswordRequest:
+      type: object
+      properties:
+        email:
+          type:
+          - string
+          - "null"
+          example: user@example.com
+      required:
+      - email
     LegalDocumentResponse:
       type: object
       properties:
@@ -851,6 +1016,24 @@ components:
           example: user@example.com
       required:
       - email
+    ResetPasswordRequest:
+      type: object
+      properties:
+        newPassword:
+          type:
+          - string
+          - "null"
+          format: password
+          writeOnly: true
+        token:
+          type:
+          - string
+          - "null"
+          example: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          writeOnly: true
+      required:
+      - newPassword
+      - token
     ValidationProblemDetail:
       type: object
       allOf:

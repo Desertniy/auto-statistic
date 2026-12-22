@@ -5,6 +5,7 @@ import jakarta.servlet.DispatcherType
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
+import org.springframework.http.HttpMethod
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.http.SessionCreationPolicy
 import org.springframework.security.web.SecurityFilterChain
@@ -31,7 +32,11 @@ class SecurityConfiguration {
                 PublicEndpoints.patterns
             }
         val matcher = PathPatternRequestMatcher.withDefaults()
-        val publicMatchers = publicPaths.map(matcher::matcher).toTypedArray()
+        val publicMatchers =
+            (
+                publicPaths.map(matcher::matcher) +
+                    PublicEndpoints.postOnlyPaths.map { matcher.matcher(HttpMethod.POST, it) }
+            ).toTypedArray()
         return http
             .csrf { it.disable() }
             .httpBasic { it.disable() }
