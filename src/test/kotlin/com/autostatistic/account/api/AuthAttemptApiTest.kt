@@ -2,6 +2,9 @@ package com.autostatistic.account.api
 
 import arrow.core.Either
 import com.autostatistic.AutoStatisticApplication
+import com.autostatistic.account.application.UserRepository
+import com.autostatistic.account.domain.User
+import com.autostatistic.account.domain.UserId
 import com.autostatistic.account.infrastructure.AuthAttemptCleanup
 import com.autostatistic.mail.infrastructure.CapturedEmails
 import com.autostatistic.shared.application.TransactionRunner
@@ -15,6 +18,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.extensions.spring.SpringExtension
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.SpringApplication
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient
 import org.springframework.boot.test.context.SpringBootTest
@@ -24,6 +28,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
 import org.springframework.core.ParameterizedTypeReference
+import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType.APPLICATION_JSON
@@ -34,8 +39,10 @@ import org.springframework.test.web.servlet.client.RestTestClient
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 @SpringBootTest(
     webEnvironment = RANDOM_PORT,
@@ -131,6 +138,7 @@ class AuthAttemptApiTest(
         test("limits each of the five routes by source and preserves access from another address") {
             val email = api.register().also(api::confirm)
             val authorization = "Bearer ${api.issueToken(email)}"
+            val secondToken = api.issueToken(email)
             for (operation in listOf(
                 "login",
                 "register",
@@ -142,10 +150,17 @@ class AuthAttemptApiTest(
                     client.authPost(operation, emptyMap<String, String>(), CLIENT_ONE, authorization).status shouldBe
                         HttpStatus.BAD_REQUEST
                 }
-                client.authPost(operation, emptyMap<String, String>(), CLIENT_ONE, authorization).assertLimited("900")
+                val body = if (operation == "change-password") passwordChange() else emptyMap()
+                client.authPost(operation, body, CLIENT_ONE, authorization).assertLimited("900")
                 client.authPost(operation, emptyMap<String, String>(), CLIENT_TWO, authorization).status shouldBe
                     HttpStatus.BAD_REQUEST
             }
+            api.get("/api/v1/account/me", authorization).status shouldBe HttpStatus.OK
+            api.get("/api/v1/account/me", "Bearer $secondToken").status shouldBe HttpStatus.OK
+            val change = client.authPost("change-password", passwordChange(), CLIENT_TWO, authorization)
+            change.status shouldBe HttpStatus.NO_CONTENT
+            api.login(email, REPLACEMENT_PASSWORD).status shouldBe HttpStatus.OK
+
             jdbc
                 .sql(
                     """
@@ -213,7 +228,73 @@ class AuthAttemptApiTest(
                 second.authPost("login", LoginRequest(email, SESSION_TEST_PASSWORD), CLIENT_TWO).assertLimited("900")
                 jdbc.countSessions(email) shouldBe before
                 api.get("/api/v1/account/me", "Bearer $token").status shouldBe HttpStatus.OK
+
+                for (validFirst in listOf(true, false)) {
+                    val subject = api.register().also(api::confirm)
+                    repeat(4) {
+                        second.authPost("login", LoginRequest(subject, WRONG_PASSWORD), CLIENT_ONE).status shouldBe
+                            HttpStatus.UNAUTHORIZED
+                    }
+                    val valid = { client.authPost("login", LoginRequest(subject, SESSION_TEST_PASSWORD), CLIENT_ONE) }
+                    val invalid = { second.authPost("login", LoginRequest(subject, WRONG_PASSWORD), CLIENT_ONE) }
+                    val lock =
+                        """
+                        SELECT account.id FROM auth_login_attempt attempt
+                        JOIN app_user account ON attempt.email = account.email
+                        WHERE account.id = :id FOR UPDATE OF attempt
+                        """.trimIndent()
+                    val id = jdbc.accountId(subject)
+                    val (first, next) =
+                        if (validFirst) {
+                            orderedRequests(transactions, jdbc, lock, id, valid, invalid)
+                        } else {
+                            orderedRequests(transactions, jdbc, lock, id, invalid, valid)
+                        }
+                    if (validFirst) {
+                        first.status shouldBe HttpStatus.OK
+                        next.status shouldBe HttpStatus.UNAUTHORIZED
+                        jdbc.countSessions(subject) shouldBe 1
+                        jdbc.failureCount(subject) shouldBe 1
+                    } else {
+                        first.status shouldBe HttpStatus.UNAUTHORIZED
+                        next.assertLimited("900")
+                        jdbc.countSessions(subject) shouldBe 0
+                        jdbc.failureCount(subject) shouldBe 0
+                    }
+                }
+
+                for (forwarded in listOf(CLIENT_ONE, CLIENT_TWO)) {
+                    second.authPost("forgot-password", emptyMap<String, String>(), forwarded).status shouldBe
+                        HttpStatus.BAD_REQUEST
+                }
+                jdbc
+                    .sql("SELECT used FROM auth_request_quota WHERE operation = 'FORGOT_PASSWORD' AND scope = 'IP'")
+                    .query(Int::class.java)
+                    .list() shouldBe listOf(2)
             }
+        }
+
+        test("change-password distinguishes failing subject lookup from a missing account") {
+            val email = api.register().also(api::confirm)
+            val authorization = "Bearer ${api.issueToken(email)}"
+            val userId = UserId(jdbc.accountId(email))
+            try {
+                subjectLookup.set(LookupFault(userId, unavailable = true))
+                val unavailable = client.authPost("change-password", passwordChange(), CLIENT_ONE, authorization)
+                unavailable.status shouldBe HttpStatus.SERVICE_UNAVAILABLE
+                unavailable.responseBody?.get("code") shouldBe "auth-attempt-check-unavailable"
+                jdbc.passwordChangeEvents(userId) shouldBe emptyList()
+
+                subjectLookup.set(LookupFault(userId, unavailable = false))
+                val missing = client.authPost("change-password", passwordChange(), CLIENT_ONE, authorization)
+                missing.status shouldBe HttpStatus.UNAUTHORIZED
+                missing.responseBody?.get("code") shouldBe "unauthenticated"
+                jdbc.passwordChangeEvents(userId) shouldBe listOf("SESSION_INVALID")
+            } finally {
+                subjectLookup.set(null)
+            }
+            api.login(email, SESSION_TEST_PASSWORD).status shouldBe HttpStatus.OK
+            api.login(email, REPLACEMENT_PASSWORD).status shouldBe HttpStatus.UNAUTHORIZED
         }
 
         test("a quota storage timeout gives 503 before submitting a recovery request") {
@@ -261,11 +342,39 @@ class AttemptTestConfiguration {
     @Bean
     @Primary
     fun attemptTestRecoveryQueue() = RecoveryTestQueue()
+
+    @Bean
+    @Primary
+    fun attemptTestUsers(
+        @Qualifier("jdbcUserRepository") jdbc: UserRepository,
+    ): UserRepository =
+        object : UserRepository by jdbc {
+            override fun findById(id: UserId): User? {
+                val fault = subjectLookup.get()?.takeIf { it.userId == id } ?: return jdbc.findById(id)
+                if (fault.unavailable) {
+                    throw DataAccessResourceFailureException(
+                        "Simulated quota subject lookup failure",
+                    )
+                }
+                return null
+            }
+
+            override fun lockById(id: UserId): Boolean =
+                subjectLookup.get()?.takeIf { it.userId == id && !it.unavailable } == null && jdbc.lockById(id)
+        }
 }
+
+private data class LookupFault(
+    val userId: UserId,
+    val unavailable: Boolean,
+)
+
+private val subjectLookup = AtomicReference<LookupFault?>()
 
 private const val CLIENT_ONE = "192.0.2.10"
 private const val CLIENT_TWO = "192.0.2.11"
 private const val WRONG_PASSWORD = "not-the-test-password"
+private const val REPLACEMENT_PASSWORD = "New orchard fence with four colors"
 private val START = Instant.parse("2026-03-01T12:00:00Z")
 private val attemptClock = MutableClock(START)
 private val responseType = object : ParameterizedTypeReference<Map<String, Any?>>() {}
@@ -292,6 +401,24 @@ private fun EntityExchangeResult<Map<String, Any?>>.assertLimited(seconds: Strin
     responseHeaders[HttpHeaders.SET_COOKIE] shouldBe null
     responseBody?.get("code") shouldBe "too-many-attempts"
 }
+
+private fun passwordChange(): Map<String, String> =
+    mapOf("currentPassword" to SESSION_TEST_PASSWORD, "newPassword" to REPLACEMENT_PASSWORD)
+
+private fun JdbcClient.accountId(email: String): UUID =
+    sql("SELECT id FROM app_user WHERE email = :email").param("email", email).query(UUID::class.java).single()
+
+private fun JdbcClient.failureCount(email: String): Int =
+    sql("SELECT cardinality(failed_at) FROM auth_login_attempt WHERE email = :email")
+        .param("email", email)
+        .query(Int::class.java)
+        .single()
+
+private fun JdbcClient.passwordChangeEvents(id: UserId): List<String?> =
+    sql("SELECT outcome FROM security_audit_event WHERE user_id = :id AND event_type = 'PASSWORD_CHANGE'")
+        .param("id", id.value)
+        .query(String::class.java)
+        .list()
 
 private fun JdbcClient.countSessions(email: String): Int =
     sql("SELECT count(*) FROM auth_session WHERE user_id = (SELECT id FROM app_user WHERE email = :email)")

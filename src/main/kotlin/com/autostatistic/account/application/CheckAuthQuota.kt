@@ -12,6 +12,7 @@ import com.autostatistic.shared.application.TransactionRunner
 import com.autostatistic.shared.domain.EmailAddress
 import com.autostatistic.shared.domain.IpAddress
 import com.autostatistic.shared.domain.RequestContext
+import org.springframework.dao.DataAccessException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.TransactionException
 import java.net.InetAddress
@@ -37,10 +38,12 @@ class CheckAuthQuota(
         val email = rawEmail?.let { EmailAddress.parse(it).getOrNull() }
         val source = QuotaSubject.Source(request.ip.canonical())
         val ipDenial = consume(operation, source, request, email, userId)
-        if (ipDenial != null) return ipDenial
-
-        val account = email ?: userId?.let { users.findById(it)?.email }
-        return account?.let { consume(operation, QuotaSubject.Account(it), request, account, userId) }
+        return ipDenial ?: try {
+            val account = email ?: userId?.let { users.findById(it)?.email }
+            account?.let { consume(operation, QuotaSubject.Account(it), request, account, userId) }
+        } catch (_: DataAccessException) {
+            AuthAttemptDenial.Unavailable
+        }
     }
 
     private fun consume(
