@@ -1,6 +1,9 @@
 package com.autostatistic.account.api
 
 import arrow.core.Either
+import com.autostatistic.account.application.AuthSessionRepository
+import com.autostatistic.account.domain.SessionId
+import com.autostatistic.account.domain.UserId
 import com.autostatistic.mail.application.EmailDeliveryFailed
 import com.autostatistic.mail.application.EmailSender
 import com.autostatistic.mail.infrastructure.CapturedEmails
@@ -15,6 +18,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT
@@ -22,29 +26,33 @@ import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
+import org.springframework.core.ParameterizedTypeReference
+import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType.TEXT_PLAIN
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.web.servlet.client.RestTestClient
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 @SpringBootTest(webEnvironment = RANDOM_PORT)
 @AutoConfigureRestTestClient
 @ApplyExtension(SpringExtension::class)
-@Import(ChangePasswordMailConfiguration::class)
+@Import(ChangePasswordFailureConfiguration::class)
 class ChangePasswordApiTest(
     client: RestTestClient,
     emails: CapturedEmails,
     jdbc: JdbcClient,
     transactions: TransactionRunner,
-    rejectedRecipients: RejectedPasswordChangeRecipients,
+    failures: ChangePasswordFailures,
 ) : FunSpec({
         val api = SessionTestApi(client, emails, "ChangePasswordApiTest")
         val path = "/api/v1/auth/change-password"
         val me = "/api/v1/account/me"
         val replacement = "  Новая парольная фраза 🔑  "
+        val json = object : ParameterizedTypeReference<Map<String, Any?>>() {}
 
         fun confirmedAccount(): String = api.register().also(api::confirm)
 
@@ -61,6 +69,7 @@ class ChangePasswordApiTest(
                 .header("X-Session-Refresh", "1")
                 .cookie(SessionController.REFRESH_COOKIE, device.refresh)
                 .exchange()
+                .returnResult(json)
 
         test("keeps the active credentials, revokes the second session and changes the login password") {
             val email = confirmedAccount()
@@ -75,13 +84,10 @@ class ChangePasswordApiTest(
             api.get(me, "Bearer ${caller.access}").status shouldBe HttpStatus.OK
             api.get(me, "Bearer ${otherAccount.access}").status shouldBe HttpStatus.OK
             api.get(me, "Bearer ${otherDevice.access}").status shouldBe HttpStatus.UNAUTHORIZED
-            refresh(caller)
-                .expectStatus()
-                .isOk
-                .expectBody()
-                .jsonPath("$.sessionId")
-                .isEqualTo(caller.sessionId.toString())
-            refresh(otherDevice).expectStatus().isUnauthorized
+            val renewed = refresh(caller)
+            renewed.status shouldBe HttpStatus.OK
+            renewed.responseBody.shouldNotBeNull()["sessionId"] shouldBe caller.sessionId.toString()
+            refresh(otherDevice).status shouldBe HttpStatus.UNAUTHORIZED
 
             val oldLogin = api.login(email)
             oldLogin.status shouldBe HttpStatus.UNAUTHORIZED
@@ -123,7 +129,7 @@ class ChangePasswordApiTest(
             fieldCodes(missing.responseBody.shouldNotBeNull()) shouldBe
                 listOf("currentPassword" to "REQUIRED", "newPassword" to "REQUIRED")
             api.login(email).status shouldBe HttpStatus.OK
-            refresh(other).expectStatus().isOk
+            refresh(other).status shouldBe HttpStatus.OK
             change(caller).status shouldBe HttpStatus.NO_CONTENT
 
             val audit =
@@ -159,37 +165,34 @@ class ChangePasswordApiTest(
             val malformed = api.post(path, "{", "Bearer ${device.access}")
             malformed.status shouldBe HttpStatus.BAD_REQUEST
             malformed.responseBody.shouldNotBeNull().containsKey("errors") shouldBe false
-            client
-                .post()
-                .uri(path)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer ${device.access}")
-                .contentType(TEXT_PLAIN)
-                .body("body")
-                .exchange()
-                .expectStatus()
-                .isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+            val unsupported =
+                client
+                    .post()
+                    .uri(path)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer ${device.access}")
+                    .contentType(TEXT_PLAIN)
+                    .body("body")
+                    .exchange()
+                    .returnResult(String::class.java)
+            unsupported.status shouldBe HttpStatus.UNSUPPORTED_MEDIA_TYPE
         }
 
-        test("rolls back the password when revocation fails") {
+        test("rolls back both password and session updates when revocation fails") {
             val email = confirmedAccount()
             val device = api.login(email).browserCredentials()
             val other = api.login(email).browserCredentials()
-            jdbc
-                .sql(
-                    """
-                    ALTER TABLE auth_session ADD CONSTRAINT test_password_change_revoke
-                    CHECK (id <> '${other.sessionId}' OR revoked_at IS NULL) NOT VALID
-                    """.trimIndent(),
-                ).update()
+            val preserved = SessionId(device.sessionId)
+            failures.revocationsToFail.add(preserved)
             try {
                 change(device).status shouldBe HttpStatus.INTERNAL_SERVER_ERROR
                 api.login(email).status shouldBe HttpStatus.OK
                 api.login(email, replacement).status shouldBe HttpStatus.UNAUTHORIZED
                 api.get(me, "Bearer ${other.access}").status shouldBe HttpStatus.OK
+                refresh(other).status shouldBe HttpStatus.OK
                 val address = EmailAddress.parse(email).getOrNull().shouldNotBeNull()
                 emails.allFor(address).count { it.kind.code == "password-changed" } shouldBe 0
             } finally {
-                jdbc.sql("ALTER TABLE auth_session DROP CONSTRAINT test_password_change_revoke").update()
+                failures.revocationsToFail.remove(preserved)
             }
         }
 
@@ -198,14 +201,14 @@ class ChangePasswordApiTest(
             val address = EmailAddress.parse(email).getOrNull().shouldNotBeNull()
             val caller = api.login(email).browserCredentials()
             val other = api.login(email).browserCredentials()
-            rejectedRecipients.addresses.add(address)
+            failures.rejectedRecipients.add(address)
             try {
                 change(caller).status shouldBe HttpStatus.NO_CONTENT
                 api.login(email, replacement).status shouldBe HttpStatus.OK
                 api.get(me, "Bearer ${other.access}").status shouldBe HttpStatus.UNAUTHORIZED
                 emails.allFor(address).count { it.kind.code == "password-changed" } shouldBe 0
             } finally {
-                rejectedRecipients.addresses.remove(address)
+                failures.rejectedRecipients.remove(address)
             }
         }
 
@@ -240,26 +243,46 @@ private fun fieldCodes(body: Map<String, Any?>): List<Pair<Any?, Any?>> =
         fieldError["field"] to fieldError["code"]
     }
 
-class RejectedPasswordChangeRecipients {
-    val addresses = ConcurrentHashMap.newKeySet<EmailAddress>()
+class ChangePasswordFailures {
+    val rejectedRecipients = ConcurrentHashMap.newKeySet<EmailAddress>()
+    val revocationsToFail = ConcurrentHashMap.newKeySet<SessionId>()
 }
 
 @TestConfiguration(proxyBeanMethods = false)
-class ChangePasswordMailConfiguration {
+class ChangePasswordFailureConfiguration {
     @Bean
-    fun rejectedPasswordChangeRecipients() = RejectedPasswordChangeRecipients()
+    fun changePasswordFailures() = ChangePasswordFailures()
 
     @Bean
     @Primary
     fun conditionalEmailSender(
         stub: StubEmailSender,
-        rejected: RejectedPasswordChangeRecipients,
+        failures: ChangePasswordFailures,
     ): EmailSender =
         EmailSender { message ->
-            if (message.kind.code == "password-changed" && message.to in rejected.addresses) {
+            if (message.kind.code == "password-changed" && message.to in failures.rejectedRecipients) {
                 Either.Left(EmailDeliveryFailed)
             } else {
                 stub.send(message)
             }
+        }
+
+    @Bean
+    @Primary
+    fun conditionalSessionRepository(
+        @Qualifier("jdbcAuthSessionRepository") jdbc: AuthSessionRepository,
+        failures: ChangePasswordFailures,
+    ): AuthSessionRepository =
+        object : AuthSessionRepository by jdbc {
+            override fun revokeForUser(
+                userId: UserId,
+                at: Instant,
+                except: SessionId?,
+            ): List<SessionId> =
+                jdbc.revokeForUser(userId, at, except).also {
+                    if (except != null && except in failures.revocationsToFail) {
+                        throw DataAccessResourceFailureException("Simulated failure after session revocation")
+                    }
+                }
         }
 }
