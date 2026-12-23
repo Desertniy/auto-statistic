@@ -1,9 +1,13 @@
 package com.autostatistic.account.application
 
+import com.autostatistic.account.domain.AuthOperation
 import com.autostatistic.account.domain.AuthSession
+import com.autostatistic.account.domain.LoginAttemptState
 import com.autostatistic.account.domain.LoginFailure
 import com.autostatistic.account.domain.PasswordHash
 import com.autostatistic.account.domain.PasswordHasher
+import com.autostatistic.account.domain.QuotaState
+import com.autostatistic.account.domain.QuotaSubject
 import com.autostatistic.account.domain.RawPassword
 import com.autostatistic.account.domain.SessionId
 import com.autostatistic.account.domain.SessionPolicy
@@ -76,7 +80,15 @@ class LoginTest :
                     audit,
                     users,
                 )
-            return Login(users, hasher, credentials, clock, audit)
+            return Login(
+                users,
+                hasher,
+                credentials,
+                clock,
+                audit,
+                LoginOnlyAttemptRepository,
+                TransactionRunner(TransactionTemplate(NoOpTransactionManager)),
+            )
         }
 
         test("unknown and malformed emails perform exactly one dummy password check") {
@@ -132,6 +144,27 @@ class LoginTest :
 private const val FIXTURE_TOKEN = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 private const val FIXTURE_REFRESH = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+
+private object LoginOnlyAttemptRepository : AuthAttemptRepository {
+    override fun lockQuota(
+        operation: AuthOperation,
+        subject: QuotaSubject,
+    ): QuotaState = error("Not used")
+
+    override fun saveQuota(
+        operation: AuthOperation,
+        subject: QuotaSubject,
+        state: QuotaState,
+    ): Unit = error("Not used")
+
+    override fun lockLogin(email: EmailAddress): LoginAttemptState = LoginAttemptState(emptyList(), null, 0)
+
+    override fun saveLogin(
+        email: EmailAddress,
+        state: LoginAttemptState,
+        now: Instant,
+    ) = Unit
+}
 
 private object NoOpTransactionManager : PlatformTransactionManager {
     override fun getTransaction(definition: TransactionDefinition?): TransactionStatus = SimpleTransactionStatus()

@@ -2,11 +2,13 @@ package com.autostatistic.account.api
 
 import arrow.core.toNonEmptyListOrNull
 import com.autostatistic.account.application.ChangePassword
+import com.autostatistic.account.application.CheckAuthQuota
 import com.autostatistic.account.application.IssuedSession
 import com.autostatistic.account.application.Login
 import com.autostatistic.account.application.Logout
 import com.autostatistic.account.application.LogoutAll
 import com.autostatistic.account.application.RefreshSession
+import com.autostatistic.account.domain.AuthOperation
 import com.autostatistic.account.domain.AuthenticatedUser
 import com.autostatistic.account.domain.LoginFailure
 import com.autostatistic.account.domain.RawPassword
@@ -72,6 +74,7 @@ class SessionController(
     private val logoutAll: LogoutAll,
     private val refreshSession: RefreshSession,
     private val changePassword: ChangePassword,
+    private val quota: CheckAuthQuota,
 ) {
     @PostMapping("/api/v1/auth/login", consumes = [APPLICATION_JSON_VALUE])
     @Operation(operationId = "login", tags = ["auth"], summary = "Вход", description = LOGIN_DESCRIPTION)
@@ -140,6 +143,7 @@ class SessionController(
         request: LoginRequest,
         @Parameter(hidden = true) context: RequestContext,
     ): ResponseEntity<*> {
+        quota.check(AuthOperation.LOGIN, context, request.email)?.let { return it.response() }
         val email = request.email.orEmpty()
         val password = request.password.orEmpty()
         val errors =
@@ -147,12 +151,14 @@ class SessionController(
                 if (email.isBlank()) add(FieldError("email", "REQUIRED", "Укажите email"))
                 if (password.isEmpty()) add(FieldError("password", "REQUIRED", "Укажите пароль"))
             }.toNonEmptyListOrNull()
-        if (errors != null) return ResponseEntity.of(ApiProblems.validation(errors)).build<ProblemDetail>()
-
-        return login.login(email, RawPassword(password), context).fold(
-            { ResponseEntity.of(it.problem()).build<ProblemDetail>() },
-            ::credentialsResponse,
-        )
+        return if (errors != null) {
+            ResponseEntity.of(ApiProblems.validation(errors)).build<ProblemDetail>()
+        } else {
+            login.login(email, RawPassword(password), context).fold(
+                { it.response() },
+                ::credentialsResponse,
+            )
+        }
     }
 
     @PostMapping("/api/v1/auth/refresh")
@@ -284,19 +290,25 @@ class SessionController(
         @RequestBody request: ChangePasswordRequest,
         @Parameter(hidden = true) context: RequestContext,
     ): ResponseEntity<*> =
-        changePassword
-            .change(
-                principal,
-                request.currentPassword?.let(::RawPassword),
-                request.newPassword?.let(::RawPassword),
-                context,
-            ).fold(
-                { failure ->
-                    failure.fieldErrors()?.let { ResponseEntity.of(ApiProblems.validation(it)).build<ProblemDetail>() }
-                        ?: unauthenticatedResponse()
-                },
-                { ResponseEntity.noContent().build<Void>() },
-            )
+        quota.check(AuthOperation.CHANGE_PASSWORD, context, userId = principal.userId)?.response()
+            ?: changePassword
+                .change(
+                    principal,
+                    request.currentPassword?.let(::RawPassword),
+                    request.newPassword?.let(::RawPassword),
+                    context,
+                ).fold(
+                    { failure ->
+                        failure.fieldErrors()?.let {
+                            ResponseEntity
+                                .of(
+                                    ApiProblems.validation(it),
+                                ).build<ProblemDetail>()
+                        }
+                            ?: unauthenticatedResponse()
+                    },
+                    { ResponseEntity.noContent().build<Void>() },
+                )
 
     private fun unauthenticatedResponse(): ResponseEntity<ProblemDetail> =
         ResponseEntity
@@ -333,15 +345,20 @@ class SessionController(
             .maxAge(maxAge)
             .build()
 
-    private fun LoginFailure.problem(): ProblemDetail =
+    private fun LoginFailure.response(): ResponseEntity<ProblemDetail> =
         when (this) {
+            is LoginFailure.AttemptDenied -> {
+                denial.response()
+            }
+
             is LoginFailure.UnknownEmail, is LoginFailure.WrongPassword -> {
-                ApiProblems.problem(
-                    HttpStatus.UNAUTHORIZED,
-                    AccountApiExamples.INVALID_CREDENTIALS,
-                    AccountApiExamples.LOGIN_DENIED_TITLE,
-                    AccountApiExamples.LOGIN_DENIED_DETAIL,
-                )
+                ApiProblems
+                    .problem(
+                        HttpStatus.UNAUTHORIZED,
+                        AccountApiExamples.INVALID_CREDENTIALS,
+                        AccountApiExamples.LOGIN_DENIED_TITLE,
+                        AccountApiExamples.LOGIN_DENIED_DETAIL,
+                    ).let { ResponseEntity.of(it).build() }
             }
 
             is LoginFailure.EmailNotConfirmed -> {
@@ -352,6 +369,7 @@ class SessionController(
                         AccountApiExamples.LOGIN_UNCONFIRMED_TITLE,
                         AccountApiExamples.LOGIN_UNCONFIRMED_DETAIL,
                     ).apply { setProperty("resendConfirmationPath", AccountApiExamples.RESEND_PATH) }
+                    .let { ResponseEntity.of(it).build() }
             }
         }
 

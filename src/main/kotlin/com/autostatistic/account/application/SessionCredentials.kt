@@ -41,19 +41,17 @@ class SessionCredentials(
     private val audit: SecurityAuditLog,
     private val users: UserRepository,
 ) {
-    fun start(
+    internal fun startInTransaction(
         userId: UserId,
         verifiedHash: PasswordHash,
     ): Either<LoginFailure.WrongPassword, IssuedSession> =
-        transactions.inTransaction {
-            either {
-                ensure(users.lockById(userId)) { LoginFailure.WrongPassword(userId) }
-                ensure(users.findById(userId)?.passwordHash == verifiedHash) { LoginFailure.WrongPassword(userId) }
-                val at = clock.instant()
-                val session = AuthSession(SessionId(UUID.randomUUID()), userId, at, at, at.plus(policy.absoluteTimeout))
-                sessions.insert(session)
-                issue(session, at)
-            }
+        either {
+            ensure(users.lockById(userId)) { LoginFailure.WrongPassword(userId) }
+            ensure(users.findById(userId)?.passwordHash == verifiedHash) { LoginFailure.WrongPassword(userId) }
+            val at = clock.instant()
+            val session = AuthSession(SessionId(UUID.randomUUID()), userId, at, at, at.plus(policy.absoluteTimeout))
+            sessions.insert(session)
+            issue(session, at)
         }
 
     fun authenticate(

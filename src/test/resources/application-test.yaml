@@ -5,6 +5,14 @@ spring:
     username: test
     password: test
 app:
+  auth:
+    # The shared HTTP suite uses one loopback address. Quota tests override these values in a dedicated database.
+    attempt-limits:
+      login.ip.count: 10000
+      register.ip.count: 10000
+      resend-confirmation.ip.count: 10000
+      forgot-password.ip.count: 10000
+      change-password.ip.count: 10000
   mail:
     mode: stub
   web:

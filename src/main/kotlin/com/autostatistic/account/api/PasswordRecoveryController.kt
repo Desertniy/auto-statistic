@@ -8,9 +8,11 @@ import com.autostatistic.account.api.PasswordRecoveryApiExamples.MALFORMED
 import com.autostatistic.account.api.PasswordRecoveryApiExamples.MEDIA_TYPE
 import com.autostatistic.account.api.PasswordRecoveryApiExamples.PASSWORD_VALIDATION
 import com.autostatistic.account.api.PasswordRecoveryApiExamples.UNAVAILABLE
+import com.autostatistic.account.application.CheckAuthQuota
 import com.autostatistic.account.application.RequestPasswordReset
 import com.autostatistic.account.application.ResetPassword
 import com.autostatistic.account.application.ResetPasswordFailure
+import com.autostatistic.account.domain.AuthOperation
 import com.autostatistic.account.domain.RawPassword
 import com.autostatistic.shared.api.ApiProblems
 import com.autostatistic.shared.api.FieldError
@@ -56,6 +58,7 @@ class ResetPasswordRequest(
 class PasswordRecoveryController(
     private val requestPasswordReset: RequestPasswordReset,
     private val resetPassword: ResetPassword,
+    private val quota: CheckAuthQuota,
 ) {
     @PostMapping("/api/v1/auth/forgot-password", consumes = [APPLICATION_JSON_VALUE])
     @Operation(operationId = "forgotPassword", tags = ["auth"], summary = "Запросить ссылку восстановления пароля")
@@ -110,15 +113,16 @@ class PasswordRecoveryController(
         @RequestBody request: ForgotPasswordRequest,
         @Parameter(hidden = true) context: RequestContext,
     ): ResponseEntity<*> =
-        EmailAddress.parse(request.email.orEmpty()).fold(
-            { ResponseEntity.of(validation(it.toFieldError())).build<ProblemDetail>() },
-            { email ->
-                requestPasswordReset.request(email, context).fold(
-                    { ResponseEntity.of(unavailable()).build<ProblemDetail>() },
-                    { ResponseEntity.ok(MessageResponse(ACCEPTED)) },
-                )
-            },
-        )
+        quota.check(AuthOperation.FORGOT_PASSWORD, context, request.email)?.response()
+            ?: EmailAddress.parse(request.email.orEmpty()).fold(
+                { ResponseEntity.of(validation(it.toFieldError())).build<ProblemDetail>() },
+                { email ->
+                    requestPasswordReset.request(email, context).fold(
+                        { ResponseEntity.of(unavailable()).build<ProblemDetail>() },
+                        { ResponseEntity.ok(MessageResponse(ACCEPTED)) },
+                    )
+                },
+            )
 
     @PostMapping("/api/v1/auth/reset-password", consumes = [APPLICATION_JSON_VALUE])
     @Operation(operationId = "resetPassword", tags = ["auth"], summary = "Установить новый пароль по ссылке")

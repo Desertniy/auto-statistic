@@ -2,6 +2,8 @@ package com.autostatistic.audit.application
 
 import com.autostatistic.audit.domain.SecurityAuditEvent
 import com.autostatistic.audit.domain.SecurityEventOutcome
+import com.autostatistic.audit.domain.SecurityEventType
+import com.autostatistic.shared.domain.EmailAddress
 import com.autostatistic.shared.domain.RequestContext
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -26,6 +28,23 @@ enum class PasswordResetOutcome {
     EXPIRED_TOKEN,
     INVALID_INPUT,
 }
+
+enum class AccountQuotaOperation(
+    internal val eventType: SecurityEventType,
+) {
+    LOGIN(SecurityEventType.LOGIN_RATE_LIMIT),
+    REGISTER(SecurityEventType.REGISTRATION_RATE_LIMIT),
+    RESEND_CONFIRMATION(SecurityEventType.RESEND_CONFIRMATION_RATE_LIMIT),
+    FORGOT_PASSWORD(SecurityEventType.PASSWORD_RESET_REQUEST_RATE_LIMIT),
+    CHANGE_PASSWORD(SecurityEventType.PASSWORD_CHANGE_RATE_LIMIT),
+}
+
+data class AuthenticationAuditSubject(
+    val userId: UUID?,
+    val email: EmailAddress?,
+)
+
+enum class LockoutStatus { STARTED, ACTIVE }
 
 interface SecurityAuditRepository {
     fun insert(event: SecurityAuditEvent)
@@ -106,6 +125,54 @@ class SecurityAuditLog(
         request: RequestContext,
         at: Instant,
     ) = record(SecurityAuditEvent.resendUnknownEmail(enteredEmail, request, at))
+
+    fun quotaExceeded(
+        operation: AccountQuotaOperation,
+        sourceLimited: Boolean,
+        subject: AuthenticationAuditSubject,
+        request: RequestContext,
+        at: Instant,
+    ) {
+        val outcome =
+            if (sourceLimited) {
+                SecurityEventOutcome.IP_LIMIT_EXCEEDED
+            } else {
+                SecurityEventOutcome.EMAIL_LIMIT_EXCEEDED
+            }
+        record(
+            SecurityAuditEvent.authAttemptLimit(
+                operation.eventType,
+                outcome,
+                subject.userId,
+                subject.email,
+                request,
+                at,
+            ),
+        )
+    }
+
+    fun loginLockout(
+        status: LockoutStatus,
+        subject: AuthenticationAuditSubject,
+        request: RequestContext,
+        at: Instant,
+    ) {
+        val outcome =
+            when (status) {
+                LockoutStatus.STARTED -> SecurityEventOutcome.LOCKOUT_STARTED
+                LockoutStatus.ACTIVE -> SecurityEventOutcome.LOCKOUT_ACTIVE
+            }
+        record(
+            SecurityAuditEvent.authAttemptLimit(
+                SecurityEventType.LOGIN_LOCKOUT,
+                outcome,
+                subject.userId,
+                subject.email,
+                request,
+                at,
+            ),
+        )
+    }
 
     fun loggedIn(
         userId: UUID,
