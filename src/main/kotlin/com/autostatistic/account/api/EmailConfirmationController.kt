@@ -23,8 +23,10 @@ import com.autostatistic.account.api.AccountApiExamples.TOKEN_EXAMPLE
 import com.autostatistic.account.api.AccountApiExamples.TOKEN_REQUIRED
 import com.autostatistic.account.api.AccountApiExamples.USED_DETAIL
 import com.autostatistic.account.api.AccountApiExamples.USED_EXAMPLE
+import com.autostatistic.account.application.CheckAuthQuota
 import com.autostatistic.account.application.ConfirmEmail
 import com.autostatistic.account.application.ResendConfirmation
+import com.autostatistic.account.domain.AuthOperation
 import com.autostatistic.account.domain.ConfirmationError
 import com.autostatistic.shared.api.ApiProblems
 import com.autostatistic.shared.api.FieldError
@@ -32,7 +34,9 @@ import com.autostatistic.shared.api.ProblemDetailSchema
 import com.autostatistic.shared.api.ValidationProblemDetailSchema
 import com.autostatistic.shared.domain.EmailAddress
 import com.autostatistic.shared.domain.EmailAddressError
+import com.autostatistic.shared.domain.RequestContext
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.ExampleObject
 import io.swagger.v3.oas.annotations.media.Schema
@@ -61,6 +65,7 @@ data class ResendConfirmationRequest(
 class EmailConfirmationController(
     private val confirmation: ConfirmEmail,
     private val resendConfirmation: ResendConfirmation,
+    private val quota: CheckAuthQuota,
 ) {
     @PostMapping(CONFIRM_PATH, consumes = [APPLICATION_JSON_VALUE])
     @Operation(
@@ -105,11 +110,12 @@ class EmailConfirmationController(
             content = [Content(examples = [ExampleObject(value = """{"token":"$TOKEN_EXAMPLE"}""")])],
         )
         request: ConfirmEmailRequest,
+        @Parameter(hidden = true) context: RequestContext,
     ): ResponseEntity<*> {
         val token =
             request.token?.takeUnless(String::isBlank)
                 ?: return validation(FieldError("token", "REQUIRED", TOKEN_REQUIRED))
-        return confirmation.confirm(token).fold(
+        return confirmation.confirm(token, context).fold(
             { error -> ResponseEntity.of(error.toProblem()).build() },
             { ResponseEntity.ok(MessageResponse(CONFIRMED)) },
         )
@@ -154,24 +160,19 @@ class EmailConfirmationController(
             content = [Content(examples = [ExampleObject(value = """{"email":"$EMAIL_EXAMPLE"}""")])],
         )
         request: ResendConfirmationRequest,
+        @Parameter(hidden = true) context: RequestContext,
     ): ResponseEntity<*> =
-        EmailAddress.parse(request.email.orEmpty()).fold(
-            { validation(it.toFieldError()) },
-            {
-                resendConfirmation.resend(it)
-                ResponseEntity.accepted().body(MessageResponse(RESEND_ACCEPTED))
-            },
-        )
+        quota.check(AuthOperation.RESEND_CONFIRMATION, context, request.email)?.response()
+            ?: EmailAddress.parse(request.email.orEmpty()).fold(
+                { validation(it.toFieldError()) },
+                {
+                    resendConfirmation.resend(it, request.email.orEmpty(), context)
+                    ResponseEntity.accepted().body(MessageResponse(RESEND_ACCEPTED))
+                },
+            )
 
     private fun validation(error: FieldError): ResponseEntity<ProblemDetail> =
         ResponseEntity.of(ApiProblems.validation(nonEmptyListOf(error))).build()
-
-    private fun EmailAddressError.toFieldError(): FieldError =
-        when (this) {
-            EmailAddressError.Blank -> FieldError("email", "REQUIRED", "Укажите email")
-            EmailAddressError.InvalidFormat -> FieldError("email", "INVALID_FORMAT", BAD_EMAIL_FORMAT)
-            EmailAddressError.TooLong -> FieldError("email", "TOO_LONG", "Email не длиннее 254 символов")
-        }
 
     private fun ConfirmationError.toProblem(): ProblemDetail =
         when (this) {
@@ -188,3 +189,10 @@ class EmailConfirmationController(
             }
         }
 }
+
+internal fun EmailAddressError.toFieldError(): FieldError =
+    when (this) {
+        EmailAddressError.Blank -> FieldError("email", "REQUIRED", "Укажите email")
+        EmailAddressError.InvalidFormat -> FieldError("email", "INVALID_FORMAT", BAD_EMAIL_FORMAT)
+        EmailAddressError.TooLong -> FieldError("email", "TOO_LONG", "Email не длиннее 254 символов")
+    }

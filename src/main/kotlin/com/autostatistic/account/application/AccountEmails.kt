@@ -31,6 +31,27 @@ class AccountEmails(
         )
     }
 
+    fun passwordReset(
+        to: EmailAddress,
+        token: SecretToken,
+    ): EmailMessage {
+        val link = webLinks.link("/reset-password", fragment = "token" to token.value)
+        return EmailMessage(
+            to,
+            EmailKind("password-reset"),
+            "Восстановление пароля в Auto Statistics",
+            "Установите новый пароль по ссылке: $link\nСрок действия ссылки — 1 час.",
+        )
+    }
+
+    fun passwordChanged(to: EmailAddress): EmailMessage =
+        EmailMessage(
+            to,
+            EmailKind("password-changed"),
+            "Пароль в Auto Statistics изменён",
+            "Пароль вашего аккаунта изменён. Если вы его не меняли, воспользуйтесь восстановлением пароля.",
+        )
+
     fun registrationAttempt(to: EmailAddress): EmailMessage =
         EmailMessage(
             to,

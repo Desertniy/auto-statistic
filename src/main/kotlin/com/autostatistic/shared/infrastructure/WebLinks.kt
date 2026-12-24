@@ -7,7 +7,7 @@ import org.springframework.web.util.UriComponentsBuilder
  * (с завершающим `/` или без), значения query-параметров кодируются строго (`+`, `=`, `&`, кириллица — percent-encoding).
  *
  * `path` — литерал из кода (например, `/confirm-email`) без `{` и `}`: он попадает в шаблон URI, и фигурные скобки
- * были бы восприняты как URI-переменные. Данные пользователя и токены передаются только через `query`.
+ * были бы восприняты как URI-переменные. Данные пользователя и токены передаются через `query` или кодируемое значение `fragment`.
  */
 class WebLinks(
     properties: WebProperties,
@@ -17,14 +17,19 @@ class WebLinks(
     fun link(
         path: String,
         query: Map<String, String> = emptyMap(),
+        fragment: Pair<String, String>? = null,
     ): String {
         // Значения передаются как URI-переменные: только так encode() кодирует и зарезервированные символы.
         val params = query.entries.mapIndexed { index, (name, value) -> Triple(name, "p$index", value) }
+        val builder = UriComponentsBuilder.fromUri(baseUrl).path("/").path(path)
+        fragment?.let { (name, _) -> builder.fragment("$name={fragmentValue}") }
+        val values = params.associate { (_, variable, value) -> variable to value }
+        val variables = if (fragment == null) values else values + ("fragmentValue" to fragment.second)
         return params
-            .fold(UriComponentsBuilder.fromUri(baseUrl).path("/").path(path)) { builder, (name, variable, _) ->
-                builder.queryParam(name, "{$variable}")
+            .fold(builder) { components, (name, variable, _) ->
+                components.queryParam(name, "{$variable}")
             }.encode()
-            .buildAndExpand(params.associate { (_, variable, value) -> variable to value })
+            .buildAndExpand(variables)
             .toUriString()
     }
 }

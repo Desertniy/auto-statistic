@@ -23,16 +23,17 @@ class RequestContextArgumentResolver : HandlerMethodArgumentResolver {
         binderFactory: WebDataBinderFactory?,
     ): RequestContext {
         val request = checkNotNull(webRequest.getNativeRequest(HttpServletRequest::class.java))
-        return RequestContext(
-            IpAddress(request.remoteAddr),
-            request.getHeader("User-Agent")?.take(MAX_USER_AGENT_LENGTH)?.let(::UserAgent),
-        )
-    }
-
-    private companion object {
-        const val MAX_USER_AGENT_LENGTH = 512
+        return request.requestContext()
     }
 }
+
+private const val MAX_USER_AGENT_LENGTH = 512
+
+fun HttpServletRequest.requestContext(): RequestContext =
+    RequestContext(
+        IpAddress(remoteAddr),
+        getHeader("User-Agent")?.take(MAX_USER_AGENT_LENGTH)?.let(::UserAgent),
+    )
 
 @Configuration(proxyBeanMethods = false)
 class SharedWebMvcConfiguration : WebMvcConfigurer {

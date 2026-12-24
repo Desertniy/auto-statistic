@@ -21,6 +21,14 @@ import java.util.UUID
 class JdbcUserRepository(
     private val jdbc: JdbcClient,
 ) : UserRepository {
+    override fun lockById(id: UserId): Boolean =
+        jdbc
+            .sql("SELECT id FROM app_user WHERE id = :id FOR NO KEY UPDATE")
+            .param("id", id.value)
+            .query(UUID::class.java)
+            .optional()
+            .isPresent
+
     override fun findById(id: UserId): User? =
         jdbc
             .sql(
@@ -29,6 +37,19 @@ class JdbcUserRepository(
             .query { result, _ -> result.toUser() }
             .optional()
             .orElse(null)
+
+    override fun updatePasswordHash(
+        userId: UserId,
+        hash: PasswordHash,
+    ) {
+        val updated =
+            jdbc
+                .sql("UPDATE app_user SET password_hash = :hash WHERE id = :id")
+                .param("id", userId.value)
+                .param("hash", hash.value)
+                .update()
+        check(updated == 1) { "Password update did not affect exactly one account" }
+    }
 
     override fun findByEmail(email: EmailAddress): User? = findByEmail(email, SELECT_BY_EMAIL)
 

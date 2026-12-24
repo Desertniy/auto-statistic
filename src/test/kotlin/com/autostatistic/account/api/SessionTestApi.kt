@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.client.RestTestClient
 internal class SessionTestApi(
     private val client: RestTestClient,
     private val emails: CapturedEmails,
+    private val userAgent: String? = null,
 ) {
     private val json = object : ParameterizedTypeReference<Map<String, Any?>>() {}
 
@@ -21,12 +22,15 @@ internal class SessionTestApi(
         path: String,
         body: Any? = null,
         authorization: String? = null,
+        refreshCookie: String? = null,
     ) = client
         .post()
         .uri(path)
         .also { builder ->
             if (body != null) builder.contentType(APPLICATION_JSON).body(body)
+            if (userAgent != null) builder.header(HttpHeaders.USER_AGENT, userAgent)
             if (authorization != null) builder.header(HttpHeaders.AUTHORIZATION, authorization)
+            if (refreshCookie != null) builder.cookie(SessionController.REFRESH_COOKIE, refreshCookie)
         }.exchange()
         .returnResult(json)
 
@@ -48,16 +52,18 @@ internal class SessionTestApi(
     }
 
     fun confirm(email: String) {
+        post(AccountApiExamples.CONFIRM_PATH, mapOf("token" to latestToken(email))).status shouldBe HttpStatus.OK
+    }
+
+    fun latestToken(email: String): String {
         val address = EmailAddress.parse(email).getOrNull().shouldNotBeNull()
-        val token =
-            emails
-                .lastFor(
-                    address,
-                ).shouldNotBeNull()
-                .body
-                .substringAfter("/confirm-email?token=")
-                .substringBefore('\n')
-        post(AccountApiExamples.CONFIRM_PATH, mapOf("token" to token)).status shouldBe HttpStatus.OK
+        return emails
+            .lastFor(
+                address,
+            ).shouldNotBeNull()
+            .body
+            .substringAfter("/confirm-email?token=")
+            .substringBefore('\n')
     }
 
     fun login(
@@ -75,9 +81,14 @@ internal class SessionTestApi(
     }
 
     fun logout(token: String) = post("/api/v1/auth/logout", authorization = "Bearer $token")
+
+    fun logoutAll(
+        token: String? = null,
+        refreshCookie: String? = null,
+    ) = post("/api/v1/auth/logout-all", authorization = token?.let { "Bearer $it" }, refreshCookie = refreshCookie)
 }
 
-private const val SESSION_TEST_PASSWORD = "Длинный пароль с пробелами"
+internal const val SESSION_TEST_PASSWORD = "Длинный пароль с пробелами"
 
 internal fun sessionRegistration(
     email: String,

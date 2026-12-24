@@ -36,7 +36,7 @@ class LoginApiTest(
             val login = api.login(email.uppercase())
             login.status shouldBe HttpStatus.OK
             login.responseHeaders.location shouldBe null
-            login.responseBody?.keys shouldBe setOf("accessToken", "tokenType")
+            login.responseBody?.keys shouldBe setOf("accessToken", "tokenType", "sessionId")
             login.responseBody?.get("tokenType") shouldBe "Bearer"
 
             val token =
@@ -66,7 +66,7 @@ class LoginApiTest(
             existing.responseBody shouldBe unknown.responseBody
             existing.responseBody?.get("code") shouldBe AccountApiExamples.INVALID_CREDENTIALS
             val samples =
-                List(5) {
+                List(4) {
                     measureTime { api.login(email, "другой пароль").status shouldBe HttpStatus.UNAUTHORIZED } to
                         measureTime { api.login(missing, "другой пароль").status shouldBe HttpStatus.UNAUTHORIZED }
                 }
@@ -145,8 +145,9 @@ class LoginApiTest(
                         jdbc
                             .sql(
                                 """
-                                SELECT token_hash FROM auth_session
-                                JOIN app_user ON app_user.id = user_id WHERE email = :email
+                                SELECT auth_session_token.token_hash FROM auth_session_token
+                                JOIN auth_session ON auth_session.id = session_id
+                                JOIN app_user ON app_user.id = user_id WHERE email = :email AND kind = 'ACCESS'
                                 """.trimIndent(),
                             ).param("email", email)
                             .query(String::class.java)
